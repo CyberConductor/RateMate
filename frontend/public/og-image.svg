@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#211d1c"/>
+  <rect x="70" y="70" width="1060" height="490" fill="none" stroke="#792c3e" stroke-width="3"/>
+  <text x="110" y="250" font-family="Georgia, serif" font-size="96" fill="#f7f3eb">RateUrMate</text>
+  <text x="112" y="330" font-family="Georgia, serif" font-style="italic" font-size="44" fill="#e3a1ab">The art of checkmate</text>
+  <text x="112" y="420" font-family="Arial, sans-serif" font-size="30" fill="#dbcec3">Every checkmate deserves a rating.</text>
+  <text x="112" y="470" font-family="Arial, sans-serif" font-size="26" fill="#dbcec3">Mate Beauty Index · rateumate.com</text>
+</svg>

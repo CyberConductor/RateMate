@@ -204,3 +204,190 @@ def calculate_mbi(
         "detected_features": sorted(motif_ids),
         "candidate_features": [],
     }
+
+
+# ---------------------------------------------------------------------------
+# MBI v2: merged engine.
+#
+# Six interpretable components (pattern, coordination/economy,
+# purity/geometry, trap, drama, elegance) are mapped onto the five public
+# API dimensions so existing clients keep working, while the total keeps
+# the component ranking. Dimension scores are rescaled by one bounded
+# calibration factor toward the calibrated total.
+# ---------------------------------------------------------------------------
+
+from app.scoring.features import PATTERN_NAMES, PATTERN_SCORES, MateFeatures
+
+SCORING_VERSION = "2.0"
+
+
+def _components(f: MateFeatures) -> dict:
+    pattern_scores = sorted((PATTERN_SCORES.get(p, 7) for p in f.patterns),
+                            reverse=True)
+    pattern = min(25.0, pattern_scores[0]
+                  + min(2.0, 0.5 * sum(pattern_scores[1:3])))
+    if f.underpromotion and (f.mating_piece or "").lower() == "r":
+        # Promoting to a rook is clever, usually to avoid stalemate, but
+        # far less rare than a knight underpromotion mate.
+        pattern = min(pattern, 14.0)
+
+    count = len(f.participating)
+    base = {0: 0.0, 1: 4.0, 2: 10.0, 3: 13.0}.get(count, 15.0)
+    coordination = min(20.0, base + 5.0 * min(1.0, f.economy_ratio))
+    if count <= 1:
+        coordination = min(coordination, 6.0)
+
+    purity = 11.0 * f.purity_ratio
+    if f.purity_ratio == 1.0:
+        purity += 2.0
+    if {"epaulette", "boden"} & set(f.patterns):
+        purity += 2.0
+    purity = min(15.0, purity)
+
+    self_block_ratio = (len(f.self_blocked) / len(f.flight_squares)
+                        if f.flight_squares else 0.0)
+    trap = 10.0 * self_block_ratio
+    trap += {"center": 5.0, "near_edge": 3.5, "edge": 2.0,
+             "corner": 2.5}[f.king_zone]
+    if self_block_ratio >= 0.6:
+        trap += 2.0
+    trap = min(15.0, trap)
+
+    drama = 0.0
+    drama += min(9.0, 1.2 * f.net_sacrifice_value)
+    deficit = max(f.material_deficit, f.max_material_deficit - 2)
+    if deficit >= 5:
+        drama += 4.0
+    elif deficit >= 2:
+        drama += 2.0
+    drama += min(3.0, 0.75 * f.recent_checks)
+    if f.total_checks >= 8:
+        drama += 2.0
+    elif f.total_checks >= 5:
+        drama += 1.0
+    if f.discovered_checks_history >= 3:
+        drama += 2.0  # windmill
+    elif f.discovered_checks_history >= 1:
+        drama += 0.5
+    if f.king_travel >= 6:
+        drama += 2.0
+    elif f.king_travel >= 4:
+        drama += 1.0
+    if f.double_check:
+        drama += 3.0
+    if f.discovered_check:
+        drama += 2.5
+    if f.quiet_key:
+        drama += 3.0
+    if f.castling_mate:
+        drama += 2.0
+    if f.only_mating_move:
+        drama += 2.0
+    elif f.mate_in_one_options and f.mate_in_one_options >= 4:
+        drama -= 2.0
+    if not f.has_history:
+        # Unknown story: neutral, but a named classic pattern implies a
+        # constructed finish, so it earns more benefit of the doubt than
+        # a plain rook mate with no history.
+        drama += 4.5 if pattern_scores[0] >= 18 else 2.5
+    drama = max(0.0, min(15.0, drama))
+
+    piece = (f.mating_piece or "").lower()
+    elegance = {"p": 9.0, "n": 8.5, "b": 7.0, "r": 5.5,
+                "q": 3.5, "k": 6.0}.get(piece, 5.0)
+    if f.underpromotion:
+        elegance = 10.0
+
+    return {
+        "pattern": round(pattern, 1),
+        "coordination_economy": round(coordination, 1),
+        "purity_geometry": round(purity, 1),
+        "trap": round(trap, 1),
+        "drama": round(drama, 1),
+        "elegance": round(elegance, 1),
+    }
+
+
+def _calibrate(raw: float, patterns: list[str]) -> float:
+    if {"fools", "scholars"} & set(patterns):
+        raw -= 4.0  # opening traps: famous, but not beautiful
+    if raw > 60:
+        raw = raw + (raw - 60) * 0.35
+    elif raw < 45:
+        raw = raw - (45 - raw) * 0.25
+    return round(max(0.0, min(100.0, raw)), 1)
+
+
+def calculate_mbi_v2(f: MateFeatures) -> dict:
+    """Score extracted features into the five public dimensions."""
+    c = _components(f)
+    total = _calibrate(sum(c.values()), f.patterns)
+
+    pattern_n = c["pattern"] / 25 * 100
+    coord_n = c["coordination_economy"] / 20 * 100
+    purity_n = c["purity_geometry"] / 15 * 100
+    trap_n = c["trap"] / 15 * 100
+    drama_n = c["drama"] / 15 * 100
+    elegance_n = c["elegance"] / 10 * 100
+
+    dimensions = {
+        "mating_elegance": 0.60 * elegance_n + 0.40 * pattern_n,
+        "tactical_beauty": 0.65 * drama_n + 0.35 * pattern_n,
+        "positional_beauty": 0.55 * trap_n + 0.45 * purity_n,
+        "piece_coordination": 0.85 * coord_n + 0.15 * purity_n,
+        "visual_aesthetics": 0.55 * pattern_n + 0.45 * purity_n,
+    }
+    weighted = sum(dimensions[k] * WEIGHTS[k] for k in WEIGHTS)
+    if weighted > 0:
+        # One calibration factor, bounded so no dimension saturates at
+        # 100 just because the total was stretched.
+        factor = max(0.85, min(1.12, total / weighted))
+        dimensions = {k: clamp(round(v * factor, 1), 0, 98)
+                      for k, v in dimensions.items()}
+
+    pattern_names = [PATTERN_NAMES.get(p, p) for p in f.patterns]
+    explanations = {
+        "mating_elegance": [f"Pattern: {', '.join(pattern_names)}"],
+        "tactical_beauty": [],
+        "positional_beauty": [],
+        "piece_coordination": [
+            f"{len(f.participating)} attacking pieces take part in the mate"],
+        "visual_aesthetics": [],
+    }
+    if f.net_sacrifice_value:
+        explanations["tactical_beauty"].append(
+            f"Net material sacrificed in the run-up: "
+            f"{f.net_sacrifice_value:g} points")
+    if f.double_check:
+        explanations["tactical_beauty"].append(
+            "Double check: the king must move, nothing can block or capture")
+    if f.discovered_check:
+        explanations["tactical_beauty"].append("Discovered check")
+    if f.quiet_key:
+        explanations["tactical_beauty"].append(
+            "Quiet key move before the finish")
+    if f.only_mating_move:
+        explanations["tactical_beauty"].append(
+            "The only mating move in the position")
+    if f.self_blocked:
+        explanations["positional_beauty"].append(
+            f"The king is blocked by its own pieces on "
+            f"{len(f.self_blocked)} squares: {', '.join(f.self_blocked)}")
+    if f.purity_ratio == 1.0:
+        explanations["visual_aesthetics"].append(
+            "Pure mate: every flight square is denied for exactly one reason")
+    if not f.has_history:
+        explanations["tactical_beauty"].append(
+            "No game history supplied, so sacrifice and drama are estimated "
+            "from the final picture only")
+
+    return {
+        "mbi_score": total,
+        "dimension_scores": dimensions,
+        "dimension_explanations": explanations,
+        "scoring_status": "complete",
+        "scoring_version": SCORING_VERSION,
+        "components": c,
+        "patterns": f.patterns,
+        "pattern_names": pattern_names,
+    }

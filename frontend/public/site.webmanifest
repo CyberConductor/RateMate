@@ -1,0 +1,12 @@
+{
+  "name": "RateUrMate",
+  "short_name": "RateUrMate",
+  "description": "The art of checkmate, rated by the Mate Beauty Index.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#211d1c",
+  "theme_color": "#211d1c",
+  "icons": [
+    { "src": "/favicon.png", "sizes": "96x96", "type": "image/png" }
+  ]
+}

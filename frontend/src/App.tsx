@@ -149,6 +149,11 @@ export default function App() {
   const [filter, setFilter] = useState('All patterns');
   const [query, setQuery] = useState('');
   const [ranking, setRanking] = useState<'curated' | 'session'>('curated');
+  const [pairIndex, setPairIndex] = useState(0);
+  const [votes, setVotes] = useState<Record<string, number>>(() => {
+    try { return JSON.parse(localStorage.getItem('rateurmate-votes') ?? '{}'); }
+    catch { return {}; }
+  });
 
   useEffect(() => {
     const update = () => setActive(window.location.hash.slice(1) || 'home');
@@ -161,6 +166,15 @@ export default function App() {
   const filtered = allPositions.filter((position) => (filter === 'All patterns' || position.pattern === filter) &&
     [position.title, position.credit, position.pattern, position.move].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const ranked = [...(ranking === 'curated' ? positions : saved)].sort((a, b) => scoreOf(b) - scoreOf(a));
+  const pairA = positions[pairIndex % positions.length];
+  const pairB = positions[(pairIndex + 2) % positions.length];
+  const totalVotes = Object.values(votes).reduce((sum, n) => sum + n, 0);
+  function voteFor(position: Position) {
+    const next = { ...votes, [position.id]: (votes[position.id] ?? 0) + 1 };
+    setVotes(next);
+    try { localStorage.setItem('rateurmate-votes', JSON.stringify(next)); } catch { /* private mode */ }
+    setPairIndex((index) => index + 1);
+  }
   const existing = allPositions.find((position) => position.fen.split(' ').slice(0, 2).join(' ') === analysis.fen.split(' ').slice(0, 2).join(' '));
 
   function usePosition(position: Position) {
@@ -176,7 +190,8 @@ export default function App() {
     if (pgn.trim()) {
       setFeedback('Analyzing PGN...');
       try {
-        const response = await fetch('http://127.0.0.1:8000/api/analyze/pgn', {
+        const apiBase = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || 'http://127.0.0.1:8000';
+        const response = await fetch(`${apiBase}/api/analyze/pgn`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pgn }),
@@ -198,18 +213,22 @@ export default function App() {
           title: 'PGN checkmate analysis',
           credit: result.game.winner ? `${result.game.winner} wins` : 'PGN analysis',
           move: result.mate.san,
-          pattern: result.detected_motifs.map((motif: { name: string }) => motif.name).slice(0, 2).join(', ') || 'Checkmate',
+          pattern: (result.detected_patterns ?? result.detected_motifs).map((motif: { name: string }) => motif.name).slice(0, 2).join(', ') || 'Checkmate',
           fen: result.position.fen_after_mate,
           marks: [result.mate.to],
           ratings,
-          note: result.explanations.join(' '),
+          score: result.mbi_score,
+          note: [
+            ...(result.detected_patterns ?? []).map((pattern: { name: string }) => pattern.name),
+            ...Object.values(result.dimension_explanations ?? {}).flat(),
+          ].join('. ') || result.explanations.join(' '),
         };
         setAnalysis(apiAnalysis);
         setFen(result.position.fen_after_mate);
         setFeedback(`MBI ${Math.round(result.mbi_score)} / 100 (${result.scoring_status}).`);
         setFlip(false);
       } catch {
-        setFeedback('Could not reach the MBI backend.');
+        setFeedback('Could not reach the MBI backend. You can still paste a final FEN for a position-only studio estimate.');
       }
       return;
     }
@@ -393,6 +412,30 @@ export default function App() {
               </ol>}
             </div>
           </div>
+          <div className={`${frame} pb-15 sm:pb-20`}>
+            <div className="border-t-2 border-wine bg-paper p-4 sm:p-6">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className={`${overline} text-wine`}>Teach the index</p>
+                  <h3 className="mt-1 font-editorial text-3xl">Which mate is more beautiful?</h3>
+                  <p className="mt-2 max-w-xl text-sm leading-6 text-clay">Your intuition calibrates the Mate Beauty Index. The engine score is a starting point, community votes move it. Votes are stored in this browser for now. {totalVotes} {totalVotes === 1 ? 'vote' : 'votes'} so far.</p>
+                </div>
+                <button type="button" className={secondary} onClick={() => setPairIndex((index) => index + 1)}>Skip pair</button>
+              </div>
+              <div className="mt-5 grid gap-5 sm:grid-cols-2">
+                {[pairA, pairB].map((position) => (
+                  <article key={position.id} className="border border-rule p-3">
+                    <div className="bg-[#342927] p-2"><Board fen={position.fen} marks={position.marks} label={`${position.title} final position`} /></div>
+                    <div className="mt-3 flex items-start justify-between gap-3">
+                      <div><h4 className="font-editorial text-xl leading-tight">{position.title}</h4><p className="mt-1 text-sm text-clay">{position.pattern} · Engine MBI {scoreOf(position)}</p></div>
+                      <span className="text-sm font-bold text-wine">{votes[position.id] ?? 0} votes</span>
+                    </div>
+                    <button type="button" className={`${primary} mt-3 w-full`} onClick={() => voteFor(position)}>This one is more beautiful</button>
+                  </article>
+                ))}
+              </div>
+            </div>
+          </div>
         </section>
 
         <section className="bg-wine text-paper" aria-labelledby="join-title">
@@ -406,7 +449,12 @@ export default function App() {
         </section>
       </main>
     </div>
-    <footer className="bg-night text-paper"><div className={`${frame} flex flex-wrap items-center justify-between gap-4 py-7`}><Brand /><p className="text-sm text-[#d3c7bd]">A journal for the art of checkmate.</p><a href="#home" className="flex min-h-11 items-center gap-2 text-sm font-bold hover:text-rose">Back to top <Icon name="diagonal" className="size-4" /></a></div></footer>
+    <footer className="bg-night text-paper"><div className={`${frame} flex flex-wrap items-center justify-between gap-4 py-7`}><Brand /><p className="text-sm text-[#d3c7bd]">A journal for the art of checkmate.</p>
+      <nav aria-label="Footer" className="flex flex-wrap gap-4 text-sm font-bold">
+        <a href="https://www.instagram.com/rateumate" target="_blank" rel="noreferrer" className="flex min-h-11 items-center hover:text-rose">Instagram @rateumate</a>
+        <a href="/privacy.html" className="flex min-h-11 items-center hover:text-rose">Privacy</a>
+        <a href="/terms.html" className="flex min-h-11 items-center hover:text-rose">Terms</a>
+      </nav><a href="#home" className="flex min-h-11 items-center gap-2 text-sm font-bold hover:text-rose">Back to top <Icon name="diagonal" className="size-4" /></a></div></footer>
 
     {selected && <Dialog title={selected.title} onClose={() => setSelected(null)}>
       <div className="grid gap-5 sm:grid-cols-2 sm:items-start">
