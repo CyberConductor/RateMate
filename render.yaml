@@ -11,3 +11,19 @@ services:
     envVars:
       - key: CORS_ORIGINS
         value: https://rateumate.com,https://www.rateumate.com
+      # Set these in the Render dashboard before enabling accounts:
+      # DATABASE_URL from a Render Postgres or Supabase project, and a
+      # long random AUTH_SECRET. API_PUBLIC_URL must be this service's
+      # public URL so the Lichess redirect URI matches.
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: API_PUBLIC_URL
+        sync: false
+      - key: FRONTEND_URL
+        value: https://rateumate.com
+      - key: LICHESS_CLIENT_ID
+        value: rateumate.com
+      - key: API_CONTACT_EMAIL
+        sync: false

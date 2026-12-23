@@ -1,0 +1,547 @@
+"""Accounts, Chess.com linking/import and Lichess OAuth/import endpoints."""
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import time
+import urllib.parse
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from . import external
+from .analyzer import PGNAnalysisError, analyze_checkmate_pgn
+from .db import ImportedMate, LinkedAccount, OAuthState, User, UserLibrary, get_session, utcnow
+from .external import ExternalError
+from .security import (
+    create_token, decode_token, decrypt_token, encrypt_token,
+    hash_password, verify_password,
+)
+
+router = APIRouter(prefix="/api")
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{2,40}$")
+
+# Basic in-memory rate limiting for auth endpoints, per IP.
+_attempts: dict[str, list[float]] = defaultdict(list)
+
+
+def rate_limit(request: Request, bucket: str, limit: int = 20, window: int = 900):
+    ip = request.client.host if request.client else "unknown"
+    key = f"{bucket}:{ip}"
+    now = time.time()
+    _attempts[key] = [t for t in _attempts[key] if now - t < window]
+    if len(_attempts[key]) >= limit:
+        raise HTTPException(429, "Too many attempts. Wait a few minutes and try again.")
+    _attempts[key].append(now)
+
+
+def current_user(request: Request) -> User:
+    header = request.headers.get("authorization", "")
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    user_id = decode_token(token) if token else None
+    if user_id is None:
+        raise HTTPException(401, "Please log in first.")
+    with get_session() as session:
+        user = session.get(User, user_id)
+        if user is None:
+            raise HTTPException(401, "Please log in first.")
+        session.expunge(user)
+        return user
+
+
+def user_payload(user: User) -> dict:
+    return {"id": user.id, "email": user.email, "display_name": user.display_name}
+
+
+class SignupRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=8, max_length=200)
+    display_name: str = Field(min_length=1, max_length=80)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/auth/signup", status_code=201)
+def signup(body: SignupRequest, request: Request):
+    rate_limit(request, "signup")
+    email = body.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(422, "Enter a valid email address.")
+    if not body.display_name.strip():
+        raise HTTPException(422, "Enter a display name.")
+    with get_session() as session:
+        if session.scalar(select(User).where(User.email == email)):
+            raise HTTPException(409, "An account with this email already exists. Try logging in.")
+        user = User(email=email, display_name=body.display_name.strip(),
+                    password_hash=hash_password(body.password))
+        session.add(user)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(409, "An account with this email already exists. Try logging in.")
+        session.refresh(user)
+        return {"token": create_token(user.id), "user": user_payload(user)}
+
+
+@router.post("/auth/login")
+def login(body: LoginRequest, request: Request):
+    rate_limit(request, "login")
+    email = body.email.strip().lower()
+    with get_session() as session:
+        user = session.scalar(select(User).where(User.email == email))
+        if user is None or not verify_password(body.password, user.password_hash):
+            raise HTTPException(401, "Email or password is incorrect.")
+        return {"token": create_token(user.id), "user": user_payload(user)}
+
+
+@router.post("/auth/logout")
+def logout(user: User = Depends(current_user)):
+    # JWTs are stateless; the frontend deletes its token. Short expiry bounds risk.
+    return {"status": "logged_out"}
+
+
+@router.get("/auth/me")
+def me(user: User = Depends(current_user)):
+    return {"user": user_payload(user)}
+
+
+@router.delete("/auth/me")
+def delete_account(user: User = Depends(current_user)):
+    with get_session() as session:
+        record = session.get(User, user.id)
+        for account in list(record.accounts):
+            if account.provider == "lichess" and account.token_encrypted:
+                token = decrypt_token(account.token_encrypted)
+                if token:
+                    external.lichess_revoke_token(token)
+        session.delete(record)
+        session.commit()
+    return {"status": "deleted"}
+
+
+class LibraryRequest(BaseModel):
+    data: dict
+
+
+@router.get("/me/library")
+def get_library(user: User = Depends(current_user)):
+    with get_session() as session:
+        row = session.get(UserLibrary, user.id)
+        return {"data": json.loads(row.data_json) if row else {}}
+
+
+@router.put("/me/library")
+def put_library(body: LibraryRequest, user: User = Depends(current_user)):
+    if len(json.dumps(body.data)) > 200_000:
+        raise HTTPException(413, "Library is too large to sync.")
+    with get_session() as session:
+        row = session.get(UserLibrary, user.id)
+        if row is None:
+            row = UserLibrary(user_id=user.id)
+            session.add(row)
+        row.data_json = json.dumps(body.data)
+        row.updated_at = utcnow()
+        session.commit()
+    return {"status": "saved"}
+
+
+# --- Linked accounts -----------------------------------------------------
+
+def account_payload(account: LinkedAccount) -> dict:
+    return {
+        "provider": account.provider,
+        "username": account.username,
+        "verified": account.verified,
+        "verification_code": account.verification_code if not account.verified else None,
+        "ratings": json.loads(account.ratings_json or "{}"),
+        "last_imported_at": account.last_imported_at.isoformat()
+        if account.last_imported_at else None,
+    }
+
+
+def get_account(session, user_id: int, provider: str) -> LinkedAccount | None:
+    return session.scalar(select(LinkedAccount).where(
+        LinkedAccount.user_id == user_id, LinkedAccount.provider == provider))
+
+
+@router.get("/accounts")
+def list_accounts(user: User = Depends(current_user)):
+    with get_session() as session:
+        accounts = session.scalars(select(LinkedAccount).where(
+            LinkedAccount.user_id == user.id)).all()
+        return {"accounts": [account_payload(a) for a in accounts]}
+
+
+class ChesscomLinkRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=40)
+
+
+@router.post("/accounts/chesscom")
+def link_chesscom(body: ChesscomLinkRequest, user: User = Depends(current_user)):
+    username = body.username.strip()
+    if not USERNAME_RE.match(username):
+        raise HTTPException(422, "Enter a valid Chess.com username.")
+    try:
+        profile = external.chesscom_profile(username)
+    except ExternalError as exc:
+        raise HTTPException(exc.status or 502, str(exc)) from exc
+    canonical = profile.get("username") or username
+    code = "RUM-" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+                             for _ in range(6))
+    with get_session() as session:
+        existing = get_account(session, user.id, "chesscom")
+        if existing and existing.verified and existing.username_lower == canonical.lower():
+            return {"account": account_payload(existing)}
+        claimed = session.scalar(select(LinkedAccount).where(
+            LinkedAccount.provider == "chesscom",
+            LinkedAccount.username_lower == canonical.lower(),
+            LinkedAccount.verified.is_(True),
+            LinkedAccount.user_id != user.id))
+        if claimed:
+            raise HTTPException(409, "That Chess.com account is already verified by another RateUrMate user.")
+        if existing is None:
+            existing = LinkedAccount(user_id=user.id, provider="chesscom")
+            session.add(existing)
+        existing.username = canonical
+        existing.username_lower = canonical.lower()
+        existing.verified = False
+        existing.verification_code = code
+        existing.verification_expires_at = utcnow() + timedelta(hours=24)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(409, "That Chess.com account is already linked by another user.")
+        session.refresh(existing)
+        return {"account": account_payload(existing)}
+
+
+@router.post("/accounts/chesscom/verify")
+def verify_chesscom(user: User = Depends(current_user)):
+    with get_session() as session:
+        account = get_account(session, user.id, "chesscom")
+        if account is None:
+            raise HTTPException(404, "Link a Chess.com username first.")
+        if account.verified:
+            return {"account": account_payload(account)}
+        expires = account.verification_expires_at
+        if expires is not None and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires and expires < utcnow():
+            raise HTTPException(410, "The verification code expired. Link the username again for a new code.")
+        try:
+            profile = external.chesscom_profile(account.username)
+        except ExternalError as exc:
+            raise HTTPException(exc.status or 502, str(exc)) from exc
+        location = str(profile.get("location") or "")
+        if not account.verification_code or account.verification_code not in location:
+            raise HTTPException(
+                422,
+                "The code was not found in your Chess.com profile location yet. "
+                "Chess.com data can refresh with a delay, so check the code and try again later.")
+        account.verified = True
+        account.verification_code = None
+        account.verification_expires_at = None
+        try:
+            account.ratings_json = json.dumps(external.chesscom_ratings(account.username))
+        except ExternalError:
+            pass
+        session.commit()
+        session.refresh(account)
+        return {"account": account_payload(account)}
+
+
+# --- Lichess OAuth (PKCE, no client secret) ------------------------------
+
+def lichess_client_id() -> str:
+    return os.environ.get("LICHESS_CLIENT_ID", "rateumate.com").strip()
+
+
+def lichess_redirect_uri() -> str:
+    explicit = os.environ.get("LICHESS_REDIRECT_URI", "").strip()
+    if explicit:
+        return explicit
+    base = os.environ.get("API_PUBLIC_URL", "http://127.0.0.1:8000").strip().rstrip("/")
+    return f"{base}/api/accounts/lichess/callback"
+
+
+def frontend_url() -> str:
+    return os.environ.get("FRONTEND_URL", "https://rateumate.com").strip().rstrip("/")
+
+
+@router.get("/accounts/lichess/start")
+def lichess_start(user: User = Depends(current_user)):
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(24)
+    with get_session() as session:
+        session.add(OAuthState(
+            user_id=user.id, state=state, code_verifier=verifier,
+            expires_at=utcnow() + timedelta(minutes=10)))
+        session.commit()
+    # Minimal scopes: public profile and games need none. We never ask for
+    # email, board play or bot scopes.
+    query = urllib.parse.urlencode({
+        "response_type": "code",
+        "client_id": lichess_client_id(),
+        "redirect_uri": lichess_redirect_uri(),
+        "code_challenge_method": "S256",
+        "code_challenge": challenge,
+        "state": state,
+    })
+    return {"authorize_url": f"https://lichess.org/oauth?{query}"}
+
+
+@router.get("/accounts/lichess/callback")
+def lichess_callback(code: str = "", state: str = "", error: str = ""):
+    fail = RedirectResponse(f"{frontend_url()}/#community?lichess=error")
+    if error or not code or not state:
+        return fail
+    with get_session() as session:
+        row = session.scalar(select(OAuthState).where(OAuthState.state == state))
+        if row is None:
+            return fail
+        expires = row.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        user_id, verifier = row.user_id, row.code_verifier
+        session.delete(row)
+        session.commit()
+        if expires < utcnow():
+            return fail
+    try:
+        token_data = external.lichess_exchange_code(
+            code, verifier, lichess_redirect_uri(), lichess_client_id())
+        token = token_data.get("access_token")
+        if not token:
+            return fail
+        profile = external.lichess_account(token)
+    except ExternalError:
+        return fail
+    username = profile.get("username") or profile.get("id") or ""
+    if not username:
+        return fail
+    with get_session() as session:
+        claimed = session.scalar(select(LinkedAccount).where(
+            LinkedAccount.provider == "lichess",
+            LinkedAccount.username_lower == username.lower(),
+            LinkedAccount.user_id != user_id))
+        if claimed:
+            return RedirectResponse(f"{frontend_url()}/#community?lichess=claimed")
+        account = get_account(session, user_id, "lichess")
+        if account is None:
+            account = LinkedAccount(user_id=user_id, provider="lichess")
+            session.add(account)
+        account.username = username
+        account.username_lower = username.lower()
+        account.verified = True
+        account.token_encrypted = encrypt_token(token)
+        account.ratings_json = json.dumps(external.lichess_ratings(profile))
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            return fail
+    return RedirectResponse(f"{frontend_url()}/#community?lichess=connected")
+
+
+@router.delete("/accounts/{provider}")
+def disconnect(provider: str, user: User = Depends(current_user)):
+    if provider not in ("chesscom", "lichess"):
+        raise HTTPException(404, "Unknown provider.")
+    with get_session() as session:
+        account = get_account(session, user.id, provider)
+        if account is None:
+            raise HTTPException(404, "That account is not linked.")
+        if provider == "lichess" and account.token_encrypted:
+            token = decrypt_token(account.token_encrypted)
+            if token:
+                external.lichess_revoke_token(token)
+        session.delete(account)
+        session.commit()
+    return {"status": "disconnected", "provider": provider}
+
+
+# --- Import --------------------------------------------------------------
+
+def mate_payload(mate: ImportedMate) -> dict:
+    return {
+        "id": mate.id,
+        "provider": mate.provider,
+        "source_url": mate.source_url,
+        "opponent": mate.opponent_username,
+        "player_color": mate.player_color,
+        "player_rating": mate.player_rating,
+        "opponent_rating": mate.opponent_rating,
+        "time_class": mate.time_class,
+        "rated": mate.rated,
+        "played_at": mate.played_at.isoformat() if mate.played_at else None,
+        "final_fen": mate.final_fen,
+        "mating_move": mate.mating_move,
+        "patterns": json.loads(mate.patterns_json or "[]"),
+        "mbi_score": mate.mbi_score,
+        "components": json.loads(mate.components_json or "{}"),
+        "dimension_scores": json.loads(mate.dimension_scores_json or "{}"),
+        "scoring_version": mate.scoring_version,
+    }
+
+
+def store_mate(session, user_id, provider, game_id, url, opponent, color,
+               player_rating, opponent_rating, time_class, rated, played_at, pgn):
+    """Analyze one candidate PGN and store it if it is a real mate by the user."""
+    existing = session.scalar(select(ImportedMate).where(
+        ImportedMate.user_id == user_id,
+        ImportedMate.provider == provider,
+        ImportedMate.source_game_id == str(game_id)))
+    if existing:
+        return "duplicate"
+    try:
+        result = analyze_checkmate_pgn(pgn)
+    except PGNAnalysisError:
+        return "skipped"
+    winner = result["checkmate_validation"]["winner"].lower()
+    if winner != color:
+        return "skipped"
+    mate = ImportedMate(
+        user_id=user_id, provider=provider, source_game_id=str(game_id),
+        source_url=url or "", opponent_username=opponent or "",
+        player_color=color, player_rating=player_rating,
+        opponent_rating=opponent_rating, time_class=time_class or "",
+        rated=bool(rated), played_at=played_at, pgn=pgn,
+        final_fen=result["position"]["fen_after_mate"],
+        mating_move=result["mate"]["san"],
+        patterns_json=json.dumps(
+            [p["name"] for p in result.get("detected_patterns", [])]),
+        mbi_score=result["mbi_score"],
+        components_json=json.dumps(result.get("components", {})),
+        dimension_scores_json=json.dumps(result.get("dimension_scores", {})),
+        scoring_version=result.get("scoring_version", ""),
+    )
+    session.add(mate)
+    session.flush()
+    return "imported"
+
+
+def import_chesscom(session, user: User, account: LinkedAccount) -> dict:
+    games = external.chesscom_recent_games(account.username, months=3, max_games=1000)
+    counts = {"scanned": len(games), "imported": 0, "duplicates": 0, "skipped": 0}
+    username = account.username_lower
+    for game in games:
+        if game.get("rules", "chess") != "chess" or not game.get("pgn"):
+            continue
+        white, black = game.get("white") or {}, game.get("black") or {}
+        if str(white.get("username", "")).lower() == username:
+            color, mine, theirs = "white", white, black
+        elif str(black.get("username", "")).lower() == username:
+            color, mine, theirs = "black", black, white
+        else:
+            continue
+        if mine.get("result") != "win" or theirs.get("result") != "checkmated":
+            continue
+        played_at = (datetime.fromtimestamp(game["end_time"], tz=timezone.utc)
+                     if game.get("end_time") else None)
+        outcome = store_mate(
+            session, user.id, "chesscom", game.get("uuid") or game.get("url"),
+            game.get("url"), theirs.get("username"), color,
+            mine.get("rating"), theirs.get("rating"),
+            game.get("time_class"), game.get("rated"), played_at, game["pgn"])
+        counts["imported" if outcome == "imported"
+               else "duplicates" if outcome == "duplicate" else "skipped"] += 1
+    account.ratings_json = json.dumps(external.chesscom_ratings(account.username))
+    return counts
+
+
+def import_lichess(session, user: User, account: LinkedAccount) -> dict:
+    token = decrypt_token(account.token_encrypted) if account.token_encrypted else None
+    games = external.lichess_recent_games(account.username, token=token, max_games=300)
+    counts = {"scanned": len(games), "imported": 0, "duplicates": 0, "skipped": 0}
+    username = account.username_lower
+    for game in games:
+        if game.get("variant", "standard") != "standard" or not game.get("pgn"):
+            continue
+        if game.get("status") != "mate":
+            continue
+        players = game.get("players") or {}
+        white = (players.get("white") or {}).get("user") or {}
+        black = (players.get("black") or {}).get("user") or {}
+        if str(white.get("name", "")).lower() == username:
+            color, mine, theirs = "white", players["white"], players["black"]
+        elif str(black.get("name", "")).lower() == username:
+            color, mine, theirs = "black", players["black"], players["white"]
+        else:
+            continue
+        if game.get("winner") != color:
+            continue
+        played_at = (datetime.fromtimestamp(game["createdAt"] / 1000, tz=timezone.utc)
+                     if game.get("createdAt") else None)
+        outcome = store_mate(
+            session, user.id, "lichess", game.get("id"),
+            f"https://lichess.org/{game.get('id')}",
+            ((theirs.get("user") or {}).get("name")), color,
+            mine.get("rating"), theirs.get("rating"),
+            game.get("speed"), game.get("rated"), played_at, game["pgn"])
+        counts["imported" if outcome == "imported"
+               else "duplicates" if outcome == "duplicate" else "skipped"] += 1
+    if token:
+        try:
+            profile = external.lichess_account(token)
+            account.ratings_json = json.dumps(external.lichess_ratings(profile))
+        except ExternalError:
+            pass
+    return counts
+
+
+@router.post("/accounts/{provider}/import")
+def import_games(provider: str, user: User = Depends(current_user)):
+    if provider not in ("chesscom", "lichess"):
+        raise HTTPException(404, "Unknown provider.")
+    with get_session() as session:
+        account = get_account(session, user.id, provider)
+        if account is None:
+            raise HTTPException(404, "Link that account first.")
+        if provider == "chesscom" and not account.verified:
+            raise HTTPException(403, "Verify your Chess.com account before importing.")
+        try:
+            counts = (import_chesscom(session, user, account) if provider == "chesscom"
+                      else import_lichess(session, user, account))
+        except ExternalError as exc:
+            session.rollback()
+            raise HTTPException(exc.status or 502, str(exc)) from exc
+        account.last_imported_at = utcnow()
+        session.commit()
+        mates = session.scalars(select(ImportedMate).where(
+            ImportedMate.user_id == user.id,
+            ImportedMate.provider == provider).order_by(
+            ImportedMate.mbi_score.desc())).all()
+        return {
+            "provider": provider,
+            **counts,
+            "account": account_payload(account),
+            "mates": [mate_payload(m) for m in mates],
+            "best_mate": mate_payload(mates[0]) if mates else None,
+        }
+
+
+@router.get("/me/mates")
+def my_mates(provider: str = "", user: User = Depends(current_user)):
+    with get_session() as session:
+        query = select(ImportedMate).where(ImportedMate.user_id == user.id)
+        if provider in ("chesscom", "lichess"):
+            query = query.where(ImportedMate.provider == provider)
+        mates = session.scalars(query.order_by(ImportedMate.mbi_score.desc())).all()
+        return {"mates": [mate_payload(m) for m in mates],
+                "best_mate": mate_payload(mates[0]) if mates else None}

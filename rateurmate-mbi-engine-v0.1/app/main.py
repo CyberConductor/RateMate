@@ -5,11 +5,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .analyzer import PGNAnalysisError, analyze_checkmate_pgn
+from .api import router as accounts_router
 
 app = FastAPI(
     title="RateUrMate MBI Engine",
-    version="2.0.0",
-    description="PGN checkmate analysis and heuristic MBI v2 scoring.",
+    version="3.0.0",
+    description="MBI v2 scoring, accounts, and Chess.com/Lichess mate import.",
 )
 
 DEFAULT_ORIGINS = [
@@ -41,7 +42,7 @@ class PGNRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "rateurmate-mbi-engine", "version": "2.0.0"}
+    return {"status": "ok", "service": "rateurmate-mbi-engine", "version": "3.0.0"}
 
 
 @app.post("/api/analyze/pgn")
@@ -50,3 +51,5 @@ def analyze_pgn(request: PGNRequest):
         return analyze_checkmate_pgn(request.pgn)
     except PGNAnalysisError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+app.include_router(accounts_router)
