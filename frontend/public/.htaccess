@@ -10,6 +10,12 @@
   RewriteRule . /index.html [L]
 </IfModule>
 
+# LiteSpeed fallback: unknown paths serve the app (which maps clean paths
+# like /analyze to their section) instead of a generic server 404 page.
+# Real static files such as privacy.html are still served directly.
+ErrorDocument 404 /index.html
+DirectoryIndex index.html
+
 # Force HTTPS when the certificate is active.
 # Uncomment after SSL is confirmed working, to avoid redirect loops.
 # <IfModule mod_rewrite.c>
