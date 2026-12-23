@@ -1,0 +1,13 @@
+# Optional one-click API deployment on Render. The static frontend can
+# stay on Namecheap cPanel; point VITE_API_URL at this service URL.
+services:
+  - type: web
+    name: rateurmate-mbi-api
+    runtime: python
+    rootDir: rateurmate-mbi-engine-v0.1
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: CORS_ORIGINS
+        value: https://rateumate.com,https://www.rateumate.com

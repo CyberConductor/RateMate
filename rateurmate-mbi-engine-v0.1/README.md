@@ -1,6 +1,6 @@
-# RateUrMate MBI Engine v1
+# RateUrMate MBI Engine v2
 
-MBI v1 analyzes completed checkmate PGNs and returns a heuristic beauty score from 0 to 100. It is not scientifically validated.
+MBI v2 analyzes completed checkmate PGNs and returns a heuristic beauty score from 0 to 100, calibrated on a curated dataset of 51 verified mates. It is not scientifically validated. Human pairwise votes calibrate it further through `app/scoring/calibration.py` (Bradley-Terry strengths blended with shrinkage).
 
 ## Setup (Windows PowerShell)
 
@@ -43,28 +43,24 @@ Example input:
 
 The response includes `mbi_score`, `dimension_scores`, `dimension_explanations`, `detected_features`, `candidate_features`, `feature_breakdown`, `warnings`, and `analysis_mode`. Its final-position FEN is at `position.fen_after_mate`.
 
-Actual output for Fool's Mate (with no Stockfish installed) includes:
-
-```json
-{
-  "mbi_score": 15.0,
-  "dimension_scores": {
-    "mating_elegance": 38,
-    "tactical_beauty": 18,
-    "positional_beauty": 24,
-    "piece_coordination": 0,
-    "visual_aesthetics": 0
-  },
-  "warnings": [],
-  "analysis_mode": "heuristic-only"
-}
-```
+Actual output for Fool's Mate includes a low score, detected pattern
+`fools`, component scores, a confidence label, and teaching explanations.
+The Opera Game scores in the 70s and Legal mate in the 90s on the same
+scale, while plain back-rank mates stay in the 40s.
 
 The complete response also contains confirmed/candidate feature objects and evidence for each dimension. Stockfish was not used in this environment; `Get-Command stockfish` returned no installed executable.
 
-## Exact MBI v1 calculation
+## Exact MBI v2 calculation
 
-The configured weights are:
+Six interpretable components are extracted in `app/scoring/features.py`:
+pattern (25), coordination and economy (20), purity and geometry (15),
+trap (15), drama and sacrifice (15), and mating-piece elegance (10).
+Named patterns include smothered, Boden, Anastasia, Arabian, epaulette,
+dovetail, Opera, Legal, Blackburne, Pillsbury, Anderssen, Mayet, Greco,
+corridor, kill box, queen and knight, castling, underpromotion, quiet
+key, double and discovered check, king hunt, and plain back-rank mates.
+
+Components map onto the five public API dimensions, whose weights are:
 
 - mating elegance 15%
 - tactical beauty 25%
@@ -72,9 +68,11 @@ The configured weights are:
 - piece coordination 25%
 - visual aesthetics 15%
 
-`MBI = 0.15E + 0.25T + 0.20P + 0.25C + 0.15V`, where every dimension is clamped to 0-100 before the weighted calculation.
-
-The implementation's feature contributions are conservative and configurable in `app/scoring/mbi.py`. Related tactical motifs are capped or prevented from stacking (for example, discovered check is not added on top of double check).
+The total is calibrated so legendary mates reach the 80s and 90s while
+routine mates stay in the 30s and 40s. Responses include
+`scoring_version`, `components`, `detected_patterns`, `features`,
+`confidence`, and `teaching_explanations` alongside the original fields,
+so existing clients keep working.
 
 ## Implemented
 
@@ -107,3 +105,18 @@ cd C:\Users\Cyber_User\Desktop\rate\frontend
 npm install
 npm run dev
 ```
+
+
+## Deployment
+
+The API is a standard FastAPI app. Options, in order of simplicity:
+
+1. Render, Railway or Fly.io using `render.yaml`, the `Procfile`, or the
+   `Dockerfile` in this folder. Set `CORS_ORIGINS` to the site origin.
+2. A small VPS with uvicorn behind nginx and HTTPS.
+3. Namecheap cPanel Python apps where the plan supports them. Shared
+   hosting limits vary, so verify Python version and long-running process
+   support before relying on it for launch day.
+
+The frontend reads the API base URL from `VITE_API_URL` at build time.
+See `frontend/.env.example`.

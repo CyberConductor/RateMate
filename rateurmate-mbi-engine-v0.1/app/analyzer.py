@@ -6,7 +6,9 @@ import shutil
 import chess
 import chess.pgn
 
-from app.scoring.mbi import calculate_mbi
+from app.scoring.features import PATTERN_NAMES, extract_features
+from app.scoring.calibration import confidence as score_confidence
+from app.scoring.mbi import calculate_mbi_v2
 
 
 def pin(board: chess.Board, square: chess.Square) -> bool:
@@ -68,23 +70,6 @@ def detect_motifs(board_before_mate: chess.Board, mating_move: chess.Move) -> li
             add_motif("queen_mate", "Queen mate", "A queen delivered checkmate.")
     return motifs
 
-
-def _escape_analysis(board: chess.Board, enemy_king: chess.Square):
-    king_piece = board.piece_at(enemy_king)
-    if king_piece is None:
-        return []
-    controlled = 0
-    blocked = 0
-    usable = 0
-    for square in chess.SQUARES:
-        pass
-    for square in board._attackers_mask(enemy_king) if False else []:
-        pass
-
-    king_color = king_piece.color
-    for square in chess.scan_forward(chess.BB_SQUARES[enemy_king].king_attacks() if hasattr(chess.BB_SQUARES[enemy_king], "king_attacks") else 0):
-        pass
-    return []
 
 
 def _king_neighbours(square: chess.Square):
@@ -170,10 +155,29 @@ def analyze_checkmate_pgn(pgn_text: str) -> dict:
         warnings.append(f"PGN result header '{header_result}' disagrees with actual checkmate result '{actual_result}'.")
 
     detected_motifs = detect_motifs(board_before_mate, last_move)
-    motif_ids = {motif["id"] for motif in detected_motifs}
+    initial_board = game.board()
+    # A FEN-setup PGN with a single mating move carries no story; treat
+    # that as no history so drama is estimated from the picture only.
+    history = moves[:-1]
+    has_story = len(moves) > 1
+    features = extract_features(
+        board_before_mate, last_move,
+        initial_board=initial_board,
+        history=history if has_story else [],
+    )
+    scoring = calculate_mbi_v2(features)
+
     candidate_features = []
-    if last_move.promotion is not None:
-        candidate_features.append({"id": "underpromotion", "confidence": "high", "evidence": "Confirmed promotion in the mating move."})
+    if features.net_sacrifice_value >= 2:
+        candidate_features.append({
+            "id": "sacrifice",
+            "confidence": "medium",
+            "evidence": (
+                f"Net material lost by the attacker in the last 12 plies: "
+                f"{features.net_sacrifice_value:g} points. Whether every "
+                f"capture was a deliberate sacrifice needs engine or human "
+                f"confirmation."),
+        })
     if board_before_mate.is_capture(last_move):
         candidate_features.append({
             "id": "removal_of_defender",
@@ -181,93 +185,6 @@ def analyze_checkmate_pgn(pgn_text: str) -> dict:
             "evidence": "The mating move is a capture, but historical sacrifice/defender relevance is not confirmed."
         })
 
-    king_neighbours = list(_king_neighbours(enemy_king))
-    occupied_own = sum(1 for square in king_neighbours if board.piece_at(square) is not None and board.piece_at(square).color == enemy_color)
-    controlled = sum(1 for square in king_neighbours if board.is_attacked_by(mating_color, square))
-    usable = sum(
-        1 for square in king_neighbours
-        if board.piece_at(square) is None or board.piece_at(square).color != enemy_color
-        if not board.is_attacked_by(mating_color, square)
-    )
-
-    positional_features = set()
-    coordination_features = set()
-    aesthetic_features = set()
-
-    meaningful_pins = 0
-    for square in chess.SQUARES:
-        piece = board.piece_at(square)
-        if piece is not None and piece.color == enemy_color and pin(board, square):
-            if board.is_attacked_by(mating_color, square):
-                meaningful_pins += 1
-    if meaningful_pins:
-        positional_features.add("meaningful_absolute_pin")
-
-    if len(king_neighbours) - usable <= 4:
-        positional_features.add("restricted_king")
-    if occupied_own:
-        positional_features.add("own_pieces_block_escape")
-    if controlled:
-        positional_features.add("multiple_controlled_escape_squares")
-
-    mating_square = last_move.to_square
-    protected_mating = bool(board.attackers(mating_color, mating_square))
-    if protected_mating:
-        positional_features.add("protected_mating_piece")
-        coordination_features.add("protected_mating_piece")
-
-    king_attackers = [square for square in chess.SQUARES if board.is_attacked_by(mating_color, square) and board.piece_at(square) is not None]
-    attacking_pieces = []
-    for square in chess.SQUARES:
-        if square == enemy_king:
-            continue
-        piece = board.piece_at(square)
-        if piece is not None and piece.color == mating_color and board.is_attacked_by(mating_color, enemy_king):
-            if board.piece_at(square) is not None:
-                if board.is_attacked_by(mating_color, enemy_king) and board.attackers(mating_color, enemy_king):
-                    pass
-        if piece is not None and piece.color == mating_color and board.attackers(mating_color, enemy_king) and square in board.attackers(mating_color, enemy_king):
-            attacking_pieces.append(square)
-
-    if len(attacking_pieces) >= 2:
-        coordination_features.add("multiple_attackers")
-    types = {board.piece_type_at(square) for square in attacking_pieces}
-    if len(types) >= 2:
-        coordination_features.add("multiple_piece_types")
-    if controlled >= 2:
-        coordination_features.add("escape_square_control")
-        positional_features.add("multiple_controlled_escape_squares")
-    if len(attacking_pieces) >= 2:
-        coordination_features.add("multiple_attack_lines")
-        aesthetic_features.add("converging_lines")
-        aesthetic_features.add("spatial_relationship")
-    if len(attacking_pieces) >= 2 and len(types) >= 2:
-        coordination_features.add("non_attacker_dependency")
-    if len(attacking_pieces) >= 2:
-        aesthetic_features.add("multiple_directions")
-    if controlled >= 2 and len(attacking_pieces) >= 2:
-        positional_features.add("mating_net")
-        aesthetic_features.add("compact_net")
-
-    king_participation = bool(mating_piece is not None and mating_piece.piece_type == chess.KING)
-    king_square = board.king(mating_color)
-    if king_square is not None and enemy_king in chess.SquareSet(chess.BB_KING_ATTACKS[king_square]):
-        king_participation = True
-
-    mate = {
-        "piece": mating_piece_name,
-        "promotion": chess.piece_name(last_move.promotion) if last_move.promotion is not None else None,
-        "king_participation": king_participation,
-    }
-    scoring = calculate_mbi(
-        mate=mate,
-        motifs=detected_motifs,
-        positional_features=positional_features,
-        coordination_features=coordination_features,
-        aesthetic_features=aesthetic_features,
-    )
-
-    # Add transparent evidence to the legacy-compatible breakdown.
     breakdown = []
     for dimension, score in scoring["dimension_scores"].items():
         breakdown.append({
@@ -275,7 +192,12 @@ def analyze_checkmate_pgn(pgn_text: str) -> dict:
             "score": score,
             "evidence": scoring["dimension_explanations"][dimension],
         })
-    scoring["feature_breakdown"] = breakdown
+    for component, score in scoring["components"].items():
+        breakdown.append({
+            "dimension": f"component:{component}",
+            "score": score,
+            "evidence": [],
+        })
 
     engine = _stockfish_status(board)
     san_move = san
@@ -292,6 +214,19 @@ def analyze_checkmate_pgn(pgn_text: str) -> dict:
         "dimension_scores": scoring["dimension_scores"],
         "dimension_explanations": scoring["dimension_explanations"],
         "scoring_status": scoring["scoring_status"],
+        "scoring_version": scoring["scoring_version"],
+        "components": scoring["components"],
+        "detected_patterns": [
+            {"id": pid, "name": PATTERN_NAMES.get(pid, pid)}
+            for pid in scoring["patterns"]
+        ],
+        "features": features.to_dict(),
+        "confidence": score_confidence(
+            features.has_history, features.mate_in_one_options),
+        "teaching_explanations": [
+            text for values in scoring["dimension_explanations"].values()
+            for text in values
+        ],
         "detected_features": [
             {"id": motif["id"], "confidence": "high", "evidence": motif["description"]}
             for motif in detected_motifs
@@ -334,6 +269,7 @@ def analyze_checkmate_pgn(pgn_text: str) -> dict:
         "explanations": [
             "The supplied PGN was replayed successfully.",
             "The final position is a legal checkmate.",
-            "The MBI v1 score is a documented heuristic and is not scientifically validated.",
+            "MBI v2 scores pattern, coordination, purity, trap, drama and elegance, mapped onto the five public dimensions.",
+            "The score is a documented heuristic calibrated on a curated mate dataset, not a scientific validation.",
         ],
     }

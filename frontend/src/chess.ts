@@ -1,9 +1,9 @@
 export const dimensions = [
-  { name: 'Originality', icon: 'spark', description: 'An unexpected pattern or an idea you don’t see every day.' },
-  { name: 'Sacrifice', icon: 'diamond', description: 'Material willingly given up to make the finish possible.' },
-  { name: 'Precision', icon: 'target', description: 'The exact placement and timing that leave no escape.' },
-  { name: 'Harmony', icon: 'orbit', description: 'How naturally the pieces work together in the final net.' },
-  { name: 'Difficulty', icon: 'layers', description: 'How demanding the path to checkmate is to find.' },
+  { name: 'Mating Elegance', icon: 'spark', description: 'The rarity of the pattern and the piece that delivers mate. A knight or pawn finish outscores a queen.' },
+  { name: 'Tactical Beauty', icon: 'diamond', description: 'Sacrifices, double and discovered checks, quiet keys and only moves in the run-up to mate.' },
+  { name: 'Positional Beauty', icon: 'target', description: 'How completely the king is trapped, including flights blocked by its own pieces.' },
+  { name: 'Piece Coordination', icon: 'orbit', description: 'How many attacking pieces take part in the net, and how economically they do it.' },
+  { name: 'Visual Aesthetics', icon: 'layers', description: 'Named patterns, pure mates and geometry: every flight denied for exactly one reason.' },
 ];
 
 export type Position = {
@@ -15,20 +15,26 @@ export type Position = {
   fen: string;
   marks: string[];
   ratings: number[];
+  score?: number;
   note: string;
 };
 
 export const positions: Position[] = [
-  { id: 'opera', title: 'The Opera Game', credit: 'Paul Morphy · Paris, 1858', move: '17. Rd8#', pattern: 'Opera mate', fen: '1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b - - 1 17', marks: ['d1', 'd8'], ratings: [94, 100, 98, 99, 89], note: 'Morphy gives up the queen on b8. The rook then lands on d8, where the bishop on g5 protects it along the diagonal.' },
-  { id: 'smothered', title: 'The Smothered Mate', credit: 'Classic mating pattern', move: 'Nf7#', pattern: 'Smothered', fen: '6rk/5Npp/8/8/8/8/8/6K1 b - - 0 1', marks: ['', 'f7'], ratings: [89, 65, 99, 99, 88], note: 'The defending king is trapped behind its own pieces. A single knight can deliver a check that cannot be blocked.' },
-  { id: 'boden', title: 'Boden’s Mate', credit: 'Classic mating pattern', move: 'Ba6#', pattern: 'Crossing bishops', fen: '2kr4/3p4/B7/8/5B2/8/8/6K1 b - - 0 1', marks: ['', 'a6'], ratings: [90, 65, 97, 100, 93], note: 'The bishops use crossing diagonals to cut off the king, while its own rook and pawn take away the remaining escape squares.' },
-  { id: 'backrank', title: 'The Back-Rank Mate', credit: 'Classic mating pattern', move: 'Re8#', pattern: 'Back rank', fen: '4R1k1/5ppp/8/8/8/8/PPP2PPP/6K1 b - - 1 1', marks: ['', 'e8'], ratings: [53, 38, 93, 88, 53], note: 'The rook controls the entire back rank while the king’s own pawns prevent it from stepping forward.' },
-  { id: 'epaulette', title: 'The Epaulette Mate', credit: 'Classic mating pattern', move: 'Qe7#', pattern: 'Epaulette', fen: '3rkr2/4Q3/4K3/8/8/8/8/8 b - - 0 1', marks: ['', 'e7'], ratings: [86, 52, 95, 94, 77], note: 'The black rooks sit like shoulder pieces on either side of the king. The white king protects the queen on the seventh rank.' },
-  { id: 'anastasia', title: 'Anastasia’s Mate', credit: 'Classic mating pattern', move: 'Rh1#', pattern: 'Knight and rook', fen: '7k/4N1p1/8/8/8/8/8/4K2R b - - 0 1', marks: ['', 'h1'], ratings: [88, 55, 95, 98, 84], note: 'The rook checks down the h-file while the knight guards g8. The pawn on g7 closes off the last route out.' },
+  { id: 'opera', title: 'The Opera Game', credit: 'Paul Morphy · Paris, 1858', move: '17. Rd8#', pattern: 'Opera mate', fen: '1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b - - 1 17', marks: ['d1', 'd8'], ratings: [77, 98, 51, 62, 86], score: 76, note: 'Morphy gives up the queen on b8. The rook then lands on d8, where the bishop on g5 protects it along the diagonal.' },
+  { id: 'smothered', title: 'The Smothered Mate', credit: 'Classic mating pattern', move: 'Nf7#', pattern: 'Smothered', fen: '6rk/5Npp/8/8/8/8/8/6K1 b - - 0 1', marks: ['', 'f7'], ratings: [98, 79, 98, 42, 98], score: 81, note: 'The defending king is trapped behind its own pieces. A single knight can deliver a check that cannot be blocked.' },
+  { id: 'boden', title: 'Boden’s Mate', credit: 'Classic mating pattern', move: 'Ba6#', pattern: 'Crossing bishops', fen: '2kr4/3p4/B7/8/5B2/8/8/6K1 b - - 0 1', marks: ['', 'a6'], ratings: [82, 62, 69, 82, 98], score: 77, note: 'The bishops use crossing diagonals to cut off the king, while its own rook and pawn take away the remaining escape squares.' },
+  { id: 'backrank', title: 'The Back-Rank Mate', credit: 'Classic mating pattern', move: 'Re8#', pattern: 'Back rank', fen: '4R1k1/5ppp/8/8/8/8/PPP2PPP/6K1 b - - 1 1', marks: ['', 'e8'], ratings: [46, 31, 63, 34, 44], score: 42, note: 'The rook controls the entire back rank while the king’s own pawns prevent it from stepping forward.' },
+  { id: 'epaulette', title: 'The Epaulette Mate', credit: 'Classic mating pattern', move: 'Qe7#', pattern: 'Epaulette', fen: '3rkr2/4Q3/4K3/8/8/8/8/8 b - - 0 1', marks: ['', 'e7'], ratings: [53, 56, 65, 39, 88], score: 58, note: 'The black rooks sit like shoulder pieces on either side of the king. The white king protects the queen on the seventh rank.' },
+  { id: 'anastasia', title: 'Anastasia’s Mate', credit: 'Classic mating pattern', move: 'Rh1#', pattern: 'Knight and rook', fen: '7k/4N1p1/8/8/8/8/8/4K2R b - - 0 1', marks: ['', 'h1'], ratings: [68, 41, 41, 72, 74], score: 58, note: 'The rook checks down the h-file while the knight guards g8. The pawn on g7 closes off the last route out.' },
 ];
 
+// Public MBI dimension weights, shared with the backend engine.
+export const dimensionWeights = [0.15, 0.25, 0.2, 0.25, 0.15];
+
 export function scoreOf(position: Position) {
-  return Math.round(position.ratings.reduce((total, rating) => total + rating, 0) / position.ratings.length);
+  if (position.score !== undefined) return Math.round(position.score);
+  return Math.round(position.ratings.reduce(
+    (total, rating, i) => total + rating * dimensionWeights[i], 0));
 }
 
 type Side = 'w' | 'b';
@@ -148,7 +154,13 @@ export function checkmate(input: string): Position | string {
     pattern: 'Studio study',
     fen,
     marks: ['', squareName(checks[0])],
-    ratings: [clamp(57 + (kind === 'q' || kind === 'r' ? 0 : 12) + (checks.length - 1) * 12), clamp(50 + (material(turn) - material(side)) * 3), clamp(72 + controlled * 4), clamp(60 + contributors.size * 9), clamp(58 + controlled * 3 + contributors.size * 3)],
-    note: 'Verified from the final board. The studio estimates originality from the checking pieces, sacrifice from material imbalance, and the remaining qualities from the mating net. It cannot see the actual sacrifices or calculate how difficult the preceding moves were to find.',
+    ratings: [
+      clamp((kind === 'p' ? 85 : kind === 'n' ? 80 : kind === 'b' ? 68 : kind === 'r' ? 52 : 38) + (checks.length - 1) * 8),
+      clamp(30 + (checks.length - 1) * 25 + Math.max(0, material(turn) - material(side)) * 4),
+      clamp(35 + controlled * 8),
+      clamp(25 + contributors.size * 14),
+      clamp(30 + controlled * 6 + contributors.size * 6),
+    ],
+    note: 'Verified from the final board. This position-only estimate scores elegance from the mating piece, tactics from double checks and material imbalance, and the rest from the mating net. Paste the full PGN for the backend engine, which also sees sacrifices and the forcing sequence.',
   };
 }
