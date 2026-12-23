@@ -30,8 +30,15 @@ router = APIRouter(prefix="/api")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{2,40}$")
 
-# Basic in-memory rate limiting for auth endpoints, per IP.
+# Basic in-memory rate limiting for auth endpoints, per IP. Behind
+# Render's proxy this only sees the real client IP because the start
+# command enables uvicorn proxy headers (see render.yaml); without
+# that, every visitor would share one bucket and lock each other out.
 _attempts: dict[str, list[float]] = defaultdict(list)
+
+# Verified against when the email is unknown, so login timing does not
+# reveal whether an account exists.
+_DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
 
 
 def rate_limit(request: Request, bucket: str, limit: int = 20, window: int = 900):
@@ -102,7 +109,9 @@ def login(body: LoginRequest, request: Request):
     email = body.email.strip().lower()
     with get_session() as session:
         user = session.scalar(select(User).where(User.email == email))
-        if user is None or not verify_password(body.password, user.password_hash):
+        stored = user.password_hash if user is not None else _DUMMY_HASH
+        password_ok = verify_password(body.password, stored)
+        if user is None or not password_ok:
             raise HTTPException(401, "Email or password is incorrect.")
         return {"token": create_token(user.id), "user": user_payload(user)}
 

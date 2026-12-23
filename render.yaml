@@ -6,7 +6,10 @@ services:
     runtime: python
     rootDir: rateurmate-mbi-engine-v0.1
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    # --proxy-headers makes uvicorn read X-Forwarded-For from Render's
+    # proxy, so auth rate limiting buckets by real client IP instead of
+    # one shared proxy IP for every visitor.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
     healthCheckPath: /api/health
     envVars:
       - key: CORS_ORIGINS
