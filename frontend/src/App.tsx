@@ -188,15 +188,29 @@ export default function App() {
   async function analyze(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pgn.trim()) {
-      setFeedback('Analyzing PGN...');
+      // In production there is no safe default API address: falling back to
+      // localhost would send visitors' browsers to their own machine.
+      const apiBase = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '')
+        || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '');
+      if (!apiBase) {
+        setFeedback('Full PGN analysis is not connected yet. You can still paste a final FEN for a position-only studio estimate.');
+        return;
+      }
+      setFeedback('Analyzing PGN... If the MBI engine was asleep, the first request can take up to a minute.');
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 65_000);
       try {
-        const apiBase = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || 'http://127.0.0.1:8000';
         const response = await fetch(`${apiBase}/api/analyze/pgn`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pgn }),
+          signal: controller.signal,
         });
-        const result = await response.json();
+        const result = await response.json().catch(() => null);
+        if (!result) {
+          setFeedback('The MBI engine returned an unreadable response. Please try again in a moment, or paste a final FEN for a position-only studio estimate.');
+          return;
+        }
         if (!response.ok) {
           setFeedback(result.detail || 'PGN analysis failed.');
           return;
@@ -227,8 +241,12 @@ export default function App() {
         setFen(result.position.fen_after_mate);
         setFeedback(`MBI ${Math.round(result.mbi_score)} / 100 (${result.scoring_status}).`);
         setFlip(false);
-      } catch {
-        setFeedback('Could not reach the MBI backend. You can still paste a final FEN for a position-only studio estimate.');
+      } catch (error) {
+        setFeedback(error instanceof DOMException && error.name === 'AbortError'
+          ? 'The MBI engine took too long to wake up. Please try the PGN again, or paste a final FEN for a position-only studio estimate.'
+          : 'Could not reach the MBI backend. You can still paste a final FEN for a position-only studio estimate.');
+      } finally {
+        window.clearTimeout(timeout);
       }
       return;
     }
