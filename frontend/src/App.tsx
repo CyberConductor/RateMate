@@ -134,15 +134,102 @@ function Dialog({ title: heading, children, onClose }: { title: string; children
   </dialog>;
 }
 
+
+type AccountUser = { id: number; email: string; display_name: string };
+type LinkedAccount = {
+  provider: 'chesscom' | 'lichess';
+  username: string;
+  verified: boolean;
+  verification_code: string | null;
+  ratings: Record<string, { rating: number; best?: number | null; games?: number }>;
+  last_imported_at: string | null;
+};
+type ImportedMate = {
+  id: number;
+  provider: string;
+  source_url: string;
+  opponent: string;
+  player_rating: number | null;
+  opponent_rating: number | null;
+  time_class: string;
+  played_at: string | null;
+  final_fen: string;
+  mating_move: string;
+  patterns: string[];
+  mbi_score: number;
+  dimension_scores: Record<string, number>;
+};
+
+function apiBase(): string {
+  return (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '')
+    || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '');
+}
+
+async function apiCall<T>(path: string, token: string | null, init: RequestInit = {}): Promise<T> {
+  const base = apiBase();
+  if (!base) throw new Error('Accounts are not connected yet. The MBI engine address is not configured for this site.');
+  let response: Response;
+  try {
+    response = await fetch(`${base}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new Error('Could not reach the RateUrMate server. It may be waking up, try again in a moment.');
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(data?.detail || `Request failed (${response.status}).`);
+  }
+  return data as T;
+}
+
+function mateToPosition(mate: ImportedMate): Position {
+  const scores = mate.dimension_scores ?? {};
+  return {
+    id: `imported-${mate.provider}-${mate.id}`,
+    title: `Mate vs ${mate.opponent || 'unknown'}`,
+    credit: `${mate.provider === 'lichess' ? 'Lichess' : 'Chess.com'}${mate.time_class ? ` ${mate.time_class}` : ''}${mate.player_rating ? ` · ${mate.player_rating}` : ''}`,
+    move: mate.mating_move,
+    pattern: mate.patterns[0] ?? 'Checkmate',
+    fen: mate.final_fen,
+    marks: [],
+    ratings: [
+      scores.mating_elegance ?? mate.mbi_score,
+      scores.tactical_beauty ?? mate.mbi_score,
+      scores.positional_beauty ?? mate.mbi_score,
+      scores.piece_coordination ?? mate.mbi_score,
+      scores.visual_aesthetics ?? mate.mbi_score,
+    ],
+    score: mate.mbi_score,
+    note: mate.patterns.join(', '),
+  };
+}
+
 export default function App() {
   const opera = positions[0];
   const [active, setActive] = useState(window.location.hash.slice(1) || 'home');
   const [menu, setMenu] = useState(false);
   const [finalMove, setFinalMove] = useState(true);
-  const [modal, setModal] = useState<'login' | 'signup' | 'profile' | null>(null);
+  const [modal, setModal] = useState<'login' | 'signup' | 'profile' | 'forgot' | 'reset' | null>(null);
   const [selected, setSelected] = useState<Position | null>(null);
-  const [name, setName] = useState('');
-  const [draftName, setDraftName] = useState('');
+  const [user, setUser] = useState<AccountUser | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(() => {
+    try { return localStorage.getItem('rateurmate-token'); } catch { return null; }
+  });
+  const [accounts, setAccounts] = useState<LinkedAccount[]>([]);
+  const [importedMates, setImportedMates] = useState<ImportedMate[]>([]);
+  const [accountBusy, setAccountBusy] = useState('');
+  const [accountNote, setAccountNote] = useState('');
+  const [chesscomName, setChesscomName] = useState('');
+  const [authForm, setAuthForm] = useState({ displayName: '', email: '', password: '', confirmPassword: '' });
+  const [authNote, setAuthNote] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const name = user?.display_name ?? '';
   const [fen, setFen] = useState(opera.fen);
   const [pgn, setPgn] = useState('');
   const [analysis, setAnalysis] = useState<Position>(opera);
@@ -158,7 +245,7 @@ export default function App() {
   });
   const [analysisLabel, setAnalysisLabel] = useState('Curated example');
   const [analysisStale, setAnalysisStale] = useState(false);
-  const [nameError, setNameError] = useState('');
+  const [authError, setAuthError] = useState('');
   const [sort, setSort] = useState<'score-desc' | 'score-asc' | 'title'>('score-desc');
   const [scoreRange, setScoreRange] = useState('All scores');
   const [shareNote, setShareNote] = useState('');
@@ -380,11 +467,184 @@ export default function App() {
     setFeedback('Added to the library for this session.');
   }
 
-  function openAccount(mode: 'login' | 'signup' | 'profile') {
-    setDraftName(name);
-    setNameError('');
+  function openAccount(mode: 'login' | 'signup' | 'profile' | 'forgot' | 'reset') {
+    setAuthError('');
+    setAuthNote('');
+    setAccountNote('');
     setModal(mode);
     setMenu(false);
+    if (mode === 'profile' && authToken) void refreshAccount(authToken);
+  }
+
+  async function refreshAccount(token: string) {
+    try {
+      const [me, linked, mates] = await Promise.all([
+        apiCall<{ user: AccountUser }>('/api/auth/me', token),
+        apiCall<{ accounts: LinkedAccount[] }>('/api/accounts', token),
+        apiCall<{ mates: ImportedMate[] }>('/api/me/mates', token),
+      ]);
+      setUser(me.user);
+      setAccounts(linked.accounts);
+      setImportedMates(mates.mates);
+    } catch {
+      setAuthToken(null);
+      setUser(null);
+      try { localStorage.removeItem('rateurmate-token'); } catch { /* private mode */ }
+    }
+  }
+
+  useEffect(() => {
+    if (authToken) void refreshAccount(authToken);
+    const params = new URLSearchParams(window.location.search);
+    const reset = params.get('reset_token');
+    if (reset) {
+      setResetToken(reset);
+      setModal('reset');
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+    }
+    const lichess = params.get('lichess');
+    if (lichess) {
+      setModal('profile');
+      setAccountNote(lichess === 'connected'
+        ? 'Lichess connected. Import your mates to see your most beautiful finish.'
+        : lichess === 'claimed'
+          ? 'That Lichess account is already linked to another RateUrMate user.'
+          : 'Lichess connection did not complete. Please try again.');
+      window.history.replaceState(null, '', `${window.location.pathname}#community`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function submitAuth(event: FormEvent<HTMLFormElement>, mode: 'login' | 'signup') {
+    event.preventDefault();
+    setAuthError('');
+    setAccountBusy(mode);
+    try {
+      const result = await apiCall<{ token: string; user: AccountUser }>(
+        mode === 'signup' ? '/api/auth/signup' : '/api/auth/login', null, {
+          method: 'POST',
+          body: JSON.stringify(mode === 'signup'
+            ? { email: authForm.email, password: authForm.password, display_name: authForm.displayName }
+            : { email: authForm.email, password: authForm.password }),
+        });
+      setAuthToken(result.token);
+      setUser(result.user);
+      try { localStorage.setItem('rateurmate-token', result.token); } catch { /* private mode */ }
+      setModal('profile');
+      await refreshAccount(result.token);
+      void syncLibrary(result.token);
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Something went wrong.');
+    } finally {
+      setAccountBusy('');
+    }
+  }
+
+  async function submitForgot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError('');
+    setAuthNote('');
+    setAccountBusy('forgot');
+    try {
+      await apiCall('/api/auth/forgot-password', null, {
+        method: 'POST',
+        body: JSON.stringify({ email: authForm.email }),
+      });
+      setAuthNote('If an account exists for that email, a password reset link is on its way. Check your inbox, the link works once and expires in 1 hour.');
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Something went wrong.');
+    } finally {
+      setAccountBusy('');
+    }
+  }
+
+  async function submitReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError('');
+    if (authForm.password !== authForm.confirmPassword) {
+      setAuthError('The two passwords do not match.');
+      return;
+    }
+    setAccountBusy('reset');
+    try {
+      await apiCall('/api/auth/reset-password', null, {
+        method: 'POST',
+        body: JSON.stringify({ token: resetToken, password: authForm.password }),
+      });
+      setResetToken('');
+      setAuthForm((form) => ({ ...form, password: '', confirmPassword: '' }));
+      openAccount('login');
+      setAuthNote('Password updated. Log in with your new password.');
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Something went wrong.');
+    } finally {
+      setAccountBusy('');
+    }
+  }
+
+  async function syncLibrary(token: string) {
+    try {
+      const remote = await apiCall<{ data: { saved?: Position[]; liked?: string[] } }>(
+        '/api/me/library', token);
+      const remoteSaved = remote.data.saved ?? [];
+      const mergedSaved = [...saved];
+      for (const entry of remoteSaved) {
+        if (!mergedSaved.some((item) => item.id === entry.id)) mergedSaved.push(entry);
+      }
+      const mergedLiked = [...new Set([...liked, ...(remote.data.liked ?? [])])];
+      setSaved(mergedSaved);
+      setLiked(mergedLiked);
+      await apiCall('/api/me/library', token, {
+        method: 'PUT',
+        body: JSON.stringify({ data: { saved: mergedSaved, liked: mergedLiked, votes } }),
+      });
+    } catch { /* library sync is best effort; local data stays intact */ }
+  }
+
+  async function accountAction(label: string, action: () => Promise<string>) {
+    if (!authToken) return;
+    setAccountBusy(label);
+    setAccountNote('');
+    try {
+      setAccountNote(await action());
+      await refreshAccount(authToken);
+    } catch (error) {
+      setAccountNote(error instanceof Error ? error.message : 'Something went wrong.');
+    } finally {
+      setAccountBusy('');
+    }
+  }
+
+  function importResultNote(result: { imported: number; duplicates: number; scanned: number; best_mate: ImportedMate | null }, provider: string) {
+    if (!result.best_mate) {
+      return `Scanned ${result.scanned} recent ${provider} games and found no checkmate wins yet. Play on, then import again.`;
+    }
+    return `Imported ${result.imported} new mates (${result.duplicates} already known) from ${result.scanned} scanned games. Your most beautiful mate scores ${Math.round(result.best_mate.mbi_score)} MBI.`;
+  }
+
+  async function connectLichess() {
+    if (!authToken) return;
+    setAccountBusy('lichess-connect');
+    try {
+      const result = await apiCall<{ authorize_url: string }>(
+        '/api/accounts/lichess/start', authToken);
+      window.location.href = result.authorize_url;
+    } catch (error) {
+      setAccountNote(error instanceof Error ? error.message : 'Could not start Lichess connection.');
+      setAccountBusy('');
+    }
+  }
+
+  async function logout() {
+    if (authToken) {
+      try { await apiCall('/api/auth/logout', authToken, { method: 'POST' }); } catch { /* local logout still applies */ }
+    }
+    setAuthToken(null);
+    setUser(null);
+    setAccounts([]);
+    setImportedMates([]);
+    try { localStorage.removeItem('rateurmate-token'); } catch { /* private mode */ }
+    setModal(null);
   }
 
   return <>
@@ -405,7 +665,7 @@ export default function App() {
         </div>
         {menu && <nav id="mobile-menu" aria-label="Mobile navigation" className={`${frame} absolute left-1/2 w-full -translate-x-1/2 border-b border-white/20 bg-night pb-4 lg:hidden`}>
           {links.map(([id, label]) => <a key={id} href={`#${id}`} aria-current={active === id ? 'page' : undefined} onClick={() => setMenu(false)} className="flex min-h-11 items-center border-b border-white/10 hover:text-rose">{label}</a>)}
-          <div className="mt-3 flex flex-wrap gap-2">{name ? <button onClick={() => openAccount('profile')} className={primary}>Session profile</button> : <><button onClick={() => openAccount('login')} className={control}>Log in</button><button onClick={() => openAccount('signup')} className={primary}>Sign up</button></>}</div>
+          <div className="mt-3 flex flex-wrap gap-2">{name ? <button onClick={() => openAccount('profile')} className={primary}>Your account</button> : <><button onClick={() => openAccount('login')} className={control}>Log in</button><button onClick={() => openAccount('signup')} className={primary}>Sign up</button></>}</div>
         </nav>}
       </header>
 
@@ -533,7 +793,7 @@ export default function App() {
             <div>
               <SectionLabel>The community</SectionLabel>
               <h2 id="community-title" className={`${title} mt-4`}>Good mates deserve<br className="hidden xl:block" /> <em className="font-normal text-wine">good company.</em></h2>
-              <p className="mt-5 max-w-[390px] leading-7 text-clay">Guess today's MBI, vote on which mate is more beautiful, or bring a position of your own to the studio. Votes, favorites, studies and guesses are stored locally in this browser for now, with no account needed.</p>
+              <p className="mt-5 max-w-[390px] leading-7 text-clay">Guess today's MBI, vote on which mate is more beautiful, or create an account to connect Chess.com or Lichess and import your own checkmates. Without an account, votes, favorites, studies and guesses stay in this browser.</p>
               <div className="mt-6 flex flex-wrap gap-3"><a href="#explore" className={primary}>Find a favorite <Icon name="arrow" className="size-4" /></a><span className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-wine"><Icon name="heart" /> {liked.length} {liked.length === 1 ? 'favorite' : 'favorites'} saved locally</span></div>
             </div>
             <div id="leaderboard" className="min-w-0 scroll-mt-6 border-t-2 border-wine bg-paper p-4 sm:p-6">
@@ -597,7 +857,7 @@ export default function App() {
             <p className={`${overline} text-[#f5cbd1]`}>Your move</p>
             <h2 id="join-title" className={`${title} mt-4`}>Make the ending <em className="font-normal">count.</em></h2>
             <p className="mt-5 max-w-lg leading-7 text-[#fae2e4]">Explore the collection, study the details, and give an extraordinary checkmate the credit it deserves.</p>
-            <button type="button" className={`${control} mt-6 min-h-12 bg-paper text-wine hover:bg-[#f4d9dc]`} onClick={() => openAccount(name ? 'profile' : 'signup')}>{name ? 'Open session profile' : 'Sign up for RateUrMate'} <Icon name="arrow" className="size-4" /></button>
+            <button type="button" className={`${control} mt-6 min-h-12 bg-paper text-wine hover:bg-[#f4d9dc]`} onClick={() => openAccount(name ? 'profile' : 'signup')}>{name ? 'Open your account' : 'Sign up for RateUrMate'} <Icon name="arrow" className="size-4" /></button>
           </div>
         </section>
       </main>
@@ -617,16 +877,158 @@ export default function App() {
       <div className="mt-5 flex flex-wrap gap-3"><a href="#analyze" onClick={() => usePosition(selected)} className={primary}>Open in analyzer <Icon name="arrow" className="size-4" /></a><button type="button" aria-pressed={liked.includes(selected.id)} className={secondary} onClick={() => setLiked((current) => current.includes(selected.id) ? current.filter((id) => id !== selected.id) : [...current, selected.id])}><Icon name="heart" className={`size-4 ${liked.includes(selected.id) ? 'fill-wine text-wine' : ''}`} /> {liked.includes(selected.id) ? 'Favorited' : 'Add to favorites'}</button><button type="button" className={secondary} onClick={() => sharePosition(selected)}>Share</button></div>
       {shareNote && <p role="status" className="mt-3 text-sm text-clay">{shareNote}</p>}
     </Dialog>}
-    {modal && <Dialog title={modal === 'profile' ? 'Session profile' : modal === 'login' ? 'Log in to the demo' : 'Join RateUrMate'} onClose={() => setModal(null)}>
-      {modal === 'profile' ? <>
-        <p className="leading-7 text-clay">You’re browsing as <strong className="text-ink">{name}</strong>. You have {liked.length} {liked.length === 1 ? 'favorite' : 'favorites'} and {saved.length} saved {saved.length === 1 ? 'study' : 'studies'} saved locally in this browser.</p>
-        <button type="button" className={`${secondary} mt-5`} onClick={() => { setName(''); setModal(null); }}>End demo session</button>
-      </> : <form noValidate onSubmit={(event) => { event.preventDefault(); if (!draftName.trim()) { setNameError('Please enter a display name. Spaces alone do not count.'); return; } setName(draftName.trim()); setNameError(''); setModal(null); }}>
-        <p className="mb-5 leading-7 text-clay">Choose a display name to try a session profile. This frontend demo doesn’t create an account or save credentials.</p>
-        <label htmlFor="demo-name" className="mb-2 block text-sm font-bold">Display name</label>
-        <input id="demo-name" value={draftName} onChange={(event) => { setDraftName(event.target.value); setNameError(''); }} aria-invalid={Boolean(nameError)} aria-describedby={nameError ? 'demo-name-error' : undefined} maxLength={32} className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="e.g. The Open File" />
-        {nameError && <p id="demo-name-error" role="alert" className="mt-2 text-sm font-bold text-wine">{nameError}</p>}
-        <button type="submit" className={`${primary} mt-5`}>Continue in this session <Icon name="arrow" className="size-4" /></button>
+    {modal && <Dialog title={modal === 'profile' ? 'Your account' : modal === 'login' ? 'Log in' : modal === 'forgot' ? 'Reset your password' : modal === 'reset' ? 'Choose a new password' : 'Join RateUrMate'} onClose={() => setModal(null)}>
+      {modal === 'profile' ? (!user ? <>
+        <p className="leading-7 text-clay">Log in to connect Chess.com or Lichess and import your checkmates.</p>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <button type="button" className={primary} onClick={() => openAccount('login')}>Log in</button>
+          <button type="button" className={secondary} onClick={() => openAccount('signup')}>Sign up</button>
+        </div>
+      </> : <>
+        <p className="leading-7 text-clay">Signed in as <strong className="text-ink">{user.display_name}</strong> ({user.email}). Your studies and favorites sync to this account.</p>
+        {accountNote && <p role="status" className="mt-4 border border-rule bg-parchment px-3 py-2 text-sm leading-6">{accountNote}</p>}
+
+        <section aria-labelledby="chesscom-title" className="mt-6 border-t-2 border-wine pt-4">
+          <h3 id="chesscom-title" className="font-editorial text-2xl">Chess.com</h3>
+          {(() => {
+            const account = accounts.find((entry) => entry.provider === 'chesscom');
+            if (!account) return <>
+              <p className="mt-2 text-sm leading-6 text-clay">Link your Chess.com username, prove it is yours with a short code in your profile, then import your checkmate wins from the last three months.</p>
+              <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void accountAction('chesscom-link', async () => {
+                const result = await apiCall<{ account: LinkedAccount }>('/api/accounts/chesscom', authToken, { method: 'POST', body: JSON.stringify({ username: chesscomName }) });
+                return `Put the code ${result.account.verification_code} in the location field of your Chess.com profile, then press Verify. Chess.com data can refresh with a delay.`;
+              }); }}>
+                <label className="sr-only" htmlFor="chesscom-username">Chess.com username</label>
+                <input id="chesscom-username" value={chesscomName} onChange={(event) => setChesscomName(event.target.value)} required maxLength={40} placeholder="Chess.com username" className="min-h-11 flex-auto border border-[#a69a8d] px-3" />
+                <button type="submit" disabled={accountBusy !== ''} className={primary}>{accountBusy === 'chesscom-link' ? 'Linking...' : 'Link Chess.com'}</button>
+              </form>
+            </>;
+            return <>
+              <p className="mt-2 text-sm leading-6 text-clay"><strong className="text-ink">{account.username}</strong> · {account.verified ? 'verified' : 'not verified yet'}
+                {Object.entries(account.ratings).length > 0 && <> · {Object.entries(account.ratings).map(([kind, value]) => `${kind} ${value.rating}`).join(' · ')}</>}
+              </p>
+              {!account.verified && account.verification_code && <p className="mt-2 text-sm leading-6">Put this code in the <strong>location</strong> field of your Chess.com profile: <code className="bg-parchment px-2 py-1 font-bold text-wine">{account.verification_code}</code> You can remove it after verification. Chess.com data can refresh with a delay, so verification may need a later retry.</p>}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {!account.verified && <button type="button" disabled={accountBusy !== ''} className={primary} onClick={() => void accountAction('chesscom-verify', async () => {
+                  await apiCall('/api/accounts/chesscom/verify', authToken, { method: 'POST' });
+                  return 'Chess.com account verified. Now import your mates.';
+                })}>{accountBusy === 'chesscom-verify' ? 'Checking...' : 'Verify'}</button>}
+                {account.verified && <button type="button" disabled={accountBusy !== ''} className={primary} onClick={() => void accountAction('chesscom-import', async () => {
+                  const result = await apiCall<{ imported: number; duplicates: number; scanned: number; best_mate: ImportedMate | null }>('/api/accounts/chesscom/import', authToken, { method: 'POST' });
+                  return importResultNote(result, 'Chess.com');
+                })}>{accountBusy === 'chesscom-import' ? 'Importing mates...' : 'Import my mates'}</button>}
+                <button type="button" disabled={accountBusy !== ''} className={secondary} onClick={() => void accountAction('chesscom-disconnect', async () => {
+                  await apiCall('/api/accounts/chesscom', authToken, { method: 'DELETE' });
+                  return 'Chess.com disconnected. Imported mates stay in your account.';
+                })}>Disconnect</button>
+              </div>
+            </>;
+          })()}
+        </section>
+
+        <section aria-labelledby="lichess-title" className="mt-6 border-t-2 border-wine pt-4">
+          <h3 id="lichess-title" className="font-editorial text-2xl">Lichess</h3>
+          {(() => {
+            const account = accounts.find((entry) => entry.provider === 'lichess');
+            if (!account) return <>
+              <p className="mt-2 text-sm leading-6 text-clay">Connect with Lichess securely. We never see your Lichess password, and we only read your public profile and games.</p>
+              <button type="button" disabled={accountBusy !== ''} className={`${primary} mt-3`} onClick={() => void connectLichess()}>{accountBusy === 'lichess-connect' ? 'Opening Lichess...' : 'Connect Lichess'}</button>
+            </>;
+            return <>
+              <p className="mt-2 text-sm leading-6 text-clay"><strong className="text-ink">{account.username}</strong> · verified
+                {Object.entries(account.ratings).length > 0 && <> · {Object.entries(account.ratings).map(([kind, value]) => `${kind} ${value.rating}`).join(' · ')}</>}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" disabled={accountBusy !== ''} className={primary} onClick={() => void accountAction('lichess-import', async () => {
+                  const result = await apiCall<{ imported: number; duplicates: number; scanned: number; best_mate: ImportedMate | null }>('/api/accounts/lichess/import', authToken, { method: 'POST' });
+                  return importResultNote(result, 'Lichess');
+                })}>{accountBusy === 'lichess-import' ? 'Importing mates...' : 'Import my mates'}</button>
+                <button type="button" disabled={accountBusy !== ''} className={secondary} onClick={() => void accountAction('lichess-disconnect', async () => {
+                  await apiCall('/api/accounts/lichess', authToken, { method: 'DELETE' });
+                  return 'Lichess disconnected and its token revoked. Imported mates stay in your account.';
+                })}>Disconnect</button>
+              </div>
+            </>;
+          })()}
+        </section>
+
+        {importedMates.length > 0 && <section aria-labelledby="my-mates-title" className="mt-6 border-t-2 border-wine pt-4">
+          <h3 id="my-mates-title" className="font-editorial text-2xl">My most beautiful mates</h3>
+          <div className="mt-3 grid gap-5 sm:grid-cols-[minmax(0,240px)_1fr] sm:items-center">
+            <div className="bg-[#342927] p-2"><Board fen={importedMates[0].final_fen} label={`Your most beautiful mate, ${importedMates[0].mating_move} against ${importedMates[0].opponent}`} /></div>
+            <div>
+              <p className="text-sm font-bold uppercase tracking-[.14em] text-wine">Your best mate</p>
+              <p className="mt-1 font-editorial text-5xl text-wine">{Math.round(importedMates[0].mbi_score)} <span className="text-lg">MBI</span></p>
+              <p className="mt-2 text-sm leading-6 text-clay">{importedMates[0].mating_move} vs {importedMates[0].opponent} · {importedMates[0].provider === 'lichess' ? 'Lichess' : 'Chess.com'} {importedMates[0].time_class}{importedMates[0].patterns.length ? ` · ${importedMates[0].patterns.join(', ')}` : ''}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" className={secondary} onClick={() => { setSelected(mateToPosition(importedMates[0])); setModal(null); }}>See the breakdown</button>
+                <button type="button" className={secondary} onClick={() => sharePosition(mateToPosition(importedMates[0]))}>Share</button>
+                {importedMates[0].source_url && <a className={secondary} href={importedMates[0].source_url} target="_blank" rel="noreferrer">Original game</a>}
+              </div>
+            </div>
+          </div>
+          <ol className="mt-4">
+            {importedMates.slice(0, 10).map((mate, index) => <li key={`${mate.provider}-${mate.id}`}>
+              <button type="button" onClick={() => { setSelected(mateToPosition(mate)); setModal(null); }} className="group grid min-h-[51px] w-full grid-cols-[25px_minmax(0,1fr)_auto] items-center gap-2 border-b border-rule py-2.5 text-left">
+                <span className="text-sm tabular-nums text-clay">{String(index + 1).padStart(2, '0')}</span>
+                <span className="text-sm font-bold group-hover:text-wine">{mate.mating_move} vs {mate.opponent} <span className="font-normal text-clay">· {mate.provider === 'lichess' ? 'Lichess' : 'Chess.com'}{mate.player_rating ? ` · rated ${mate.player_rating}` : ''}</span></span>
+                <span className="text-sm font-bold whitespace-nowrap text-wine">{Math.round(mate.mbi_score)} MBI</span>
+              </button>
+            </li>)}
+          </ol>
+        </section>}
+
+        <div className="mt-6 flex flex-wrap gap-3 border-t border-rule pt-4">
+          <button type="button" className={secondary} onClick={() => void logout()}>Log out</button>
+          <button type="button" className={`${secondary} hover:border-wine hover:text-wine`} onClick={() => {
+            if (!window.confirm('Delete your RateUrMate account, linked accounts and imported mates? This cannot be undone.')) return;
+            void accountAction('delete-account', async () => {
+              await apiCall('/api/auth/me', authToken, { method: 'DELETE' });
+              await logout();
+              return 'Account deleted.';
+            });
+          }}>Delete account</button>
+        </div>
+      </>) : modal === 'forgot' ? <form noValidate onSubmit={(event) => void submitForgot(event)}>
+        <p className="mb-5 leading-7 text-clay">Enter the email you signed up with and we will send you a link to choose a new password.</p>
+        <label htmlFor="forgot-email" className="mb-2 block text-sm font-bold">Email</label>
+        <input id="forgot-email" type="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} required autoComplete="email" className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="you@example.com" />
+        {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
+        {authNote && <p role="status" className="mt-3 border border-rule bg-parchment px-3 py-2 text-sm leading-6">{authNote}</p>}
+        <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>
+          {accountBusy === 'forgot' ? 'Sending...' : 'Send reset link'} <Icon name="arrow" className="size-4" />
+        </button>
+        <p className="mt-4 text-sm text-clay">Remembered it? <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('login')}>Log in</button></p>
+      </form> : modal === 'reset' ? <form noValidate onSubmit={(event) => void submitReset(event)}>
+        <p className="mb-5 leading-7 text-clay">Choose a new password for your RateUrMate account. This signs you out everywhere else.</p>
+        <label htmlFor="reset-password" className="mb-2 block text-sm font-bold">New password</label>
+        <input id="reset-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={8} autoComplete="new-password" className="mb-4 block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="At least 8 characters" />
+        <label htmlFor="reset-confirm" className="mb-2 block text-sm font-bold">Confirm new password</label>
+        <input id="reset-confirm" type="password" value={authForm.confirmPassword} onChange={(event) => setAuthForm({ ...authForm, confirmPassword: event.target.value })} required minLength={8} autoComplete="new-password" className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="Same password again" />
+        {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
+        <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>
+          {accountBusy === 'reset' ? 'Updating...' : 'Set new password'} <Icon name="arrow" className="size-4" />
+        </button>
+        <p className="mt-4 text-sm text-clay">Link expired? <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('forgot')}>Request a new one</button></p>
+      </form> : <form noValidate onSubmit={(event) => void submitAuth(event, modal)}>
+        <p className="mb-5 leading-7 text-clay">{modal === 'signup'
+          ? 'Create a real RateUrMate account to connect Chess.com or Lichess and import your most beautiful checkmates.'
+          : 'Welcome back. Log in to your mates, studies and favorites.'}</p>
+        {modal === 'signup' && <>
+          <label htmlFor="auth-name" className="mb-2 block text-sm font-bold">Display name</label>
+          <input id="auth-name" value={authForm.displayName} onChange={(event) => setAuthForm({ ...authForm, displayName: event.target.value })} required maxLength={80} autoComplete="name" className="mb-4 block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="e.g. The Open File" />
+        </>}
+        <label htmlFor="auth-email" className="mb-2 block text-sm font-bold">Email</label>
+        <input id="auth-email" type="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} required autoComplete="email" className="mb-4 block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="you@example.com" />
+        <label htmlFor="auth-password" className="mb-2 block text-sm font-bold">Password</label>
+        <input id="auth-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={modal === 'signup' ? 8 : 1} autoComplete={modal === 'signup' ? 'new-password' : 'current-password'} className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder={modal === 'signup' ? 'At least 8 characters' : 'Your password'} />
+        {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
+        {authNote && <p role="status" className="mt-3 border border-rule bg-parchment px-3 py-2 text-sm leading-6">{authNote}</p>}
+        <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>
+          {accountBusy === modal ? 'Working...' : modal === 'signup' ? 'Create account' : 'Log in'} <Icon name="arrow" className="size-4" />
+        </button>
+        {modal === 'login' && <p className="mt-4 text-sm text-clay"><button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('forgot')}>Forgot password?</button></p>}
+        <p className="mt-4 text-sm text-clay">{modal === 'signup' ? 'Already have an account?' : 'New to RateUrMate?'} <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount(modal === 'signup' ? 'login' : 'signup')}>{modal === 'signup' ? 'Log in' : 'Sign up'}</button></p>
       </form>}
     </Dialog>}
   </>;
