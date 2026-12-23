@@ -60,17 +60,19 @@ def _b64url_decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def create_token(user_id: int) -> str:
+def create_token(user_id: int, token_version: int = 0) -> str:
     now = int(time.time())
     header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     payload = _b64url(json.dumps(
-        {"sub": str(user_id), "iat": now, "exp": now + TOKEN_TTL_SECONDS}).encode())
+        {"sub": str(user_id), "ver": int(token_version),
+         "iat": now, "exp": now + TOKEN_TTL_SECONDS}).encode())
     signing_input = f"{header}.{payload}".encode()
     signature = _b64url(hmac.new(_secret(), signing_input, hashlib.sha256).digest())
     return f"{header}.{payload}.{signature}"
 
 
-def decode_token(token: str) -> int | None:
+def decode_token_claims(token: str) -> tuple[int, int] | None:
+    """Return (user_id, token_version); tokens without a version count as 0."""
     try:
         header, payload, signature = token.split(".")
         signing_input = f"{header}.{payload}".encode()
@@ -80,9 +82,14 @@ def decode_token(token: str) -> int | None:
         data = json.loads(_b64url_decode(payload))
         if int(data.get("exp", 0)) < int(time.time()):
             return None
-        return int(data["sub"])
+        return int(data["sub"]), int(data.get("ver", 0))
     except Exception:
         return None
+
+
+def decode_token(token: str) -> int | None:
+    claims = decode_token_claims(token)
+    return claims[0] if claims else None
 
 
 def _fernet():

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -10,20 +11,25 @@ import urllib.parse
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from . import external
+from . import external, mailer
 from .analyzer import PGNAnalysisError, analyze_checkmate_pgn
-from .db import ImportedMate, LinkedAccount, OAuthState, User, UserLibrary, get_session, utcnow
+from .db import (
+    ImportedMate, LinkedAccount, OAuthState, PasswordResetToken, User,
+    UserLibrary, get_session, utcnow,
+)
 from .external import ExternalError
 from .security import (
-    create_token, decode_token, decrypt_token, encrypt_token,
+    create_token, decode_token_claims, decrypt_token, encrypt_token,
     hash_password, verify_password,
 )
+
+logger = logging.getLogger("rateurmate.api")
 
 router = APIRouter(prefix="/api")
 
@@ -41,9 +47,7 @@ _attempts: dict[str, list[float]] = defaultdict(list)
 _DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
 
 
-def rate_limit(request: Request, bucket: str, limit: int = 20, window: int = 900):
-    ip = request.client.host if request.client else "unknown"
-    key = f"{bucket}:{ip}"
+def rate_limit_key(key: str, limit: int, window: int):
     now = time.time()
     _attempts[key] = [t for t in _attempts[key] if now - t < window]
     if len(_attempts[key]) >= limit:
@@ -51,15 +55,22 @@ def rate_limit(request: Request, bucket: str, limit: int = 20, window: int = 900
     _attempts[key].append(now)
 
 
+def rate_limit(request: Request, bucket: str, limit: int = 20, window: int = 900):
+    ip = request.client.host if request.client else "unknown"
+    rate_limit_key(f"{bucket}:{ip}", limit, window)
+
+
 def current_user(request: Request) -> User:
     header = request.headers.get("authorization", "")
     token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    user_id = decode_token(token) if token else None
-    if user_id is None:
+    claims = decode_token_claims(token) if token else None
+    if claims is None:
         raise HTTPException(401, "Please log in first.")
+    user_id, token_version = claims
     with get_session() as session:
         user = session.get(User, user_id)
-        if user is None:
+        # A password reset bumps token_version, revoking older sessions.
+        if user is None or (user.token_version or 0) != token_version:
             raise HTTPException(401, "Please log in first.")
         session.expunge(user)
         return user
@@ -100,7 +111,7 @@ def signup(body: SignupRequest, request: Request):
             session.rollback()
             raise HTTPException(409, "An account with this email already exists. Try logging in.")
         session.refresh(user)
-        return {"token": create_token(user.id), "user": user_payload(user)}
+        return {"token": create_token(user.id, user.token_version or 0), "user": user_payload(user)}
 
 
 @router.post("/auth/login")
@@ -113,13 +124,137 @@ def login(body: LoginRequest, request: Request):
         password_ok = verify_password(body.password, stored)
         if user is None or not password_ok:
             raise HTTPException(401, "Email or password is incorrect.")
-        return {"token": create_token(user.id), "user": user_payload(user)}
+        return {"token": create_token(user.id, user.token_version or 0), "user": user_payload(user)}
 
 
 @router.post("/auth/logout")
 def logout(user: User = Depends(current_user)):
     # JWTs are stateless; the frontend deletes its token. Short expiry bounds risk.
     return {"status": "logged_out"}
+
+
+# --- Password reset ------------------------------------------------------
+# The email provider is configured by env vars only (see app/mailer.py);
+# until one is set, requests still answer generically and nothing is sent.
+
+RESET_TOKEN_TTL = timedelta(hours=1)
+_FORGOT_RESPONSE = {
+    "status": "ok",
+    "message": "If an account exists for that email, "
+               "a password reset link is on its way.",
+}
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+
+
+def _reset_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def frontend_public_url() -> str:
+    return (os.environ.get("FRONTEND_PUBLIC_URL", "").strip()
+            or os.environ.get("FRONTEND_URL", "https://rateumate.com").strip()
+            ).rstrip("/")
+
+
+def _is_production() -> bool:
+    return (os.environ.get("ENVIRONMENT", "").strip().lower() == "production"
+            or os.environ.get("DATABASE_URL", "").strip().startswith(
+                ("postgres", "postgresql")))
+
+
+def _deliver_reset_email(email: str, display_name: str, reset_link: str):
+    subject = "Reset your RateUrMate password"
+    text = (
+        f"Hi {display_name},\n\n"
+        "Someone asked to reset the password for your RateUrMate account. "
+        "Open this link to choose a new password:\n\n"
+        f"{reset_link}\n\n"
+        "The link works once and expires in 1 hour. "
+        "If you did not ask for this, you can ignore this email; "
+        "your password stays unchanged.\n\n"
+        "RateUrMate, the art of checkmate\n"
+    )
+    if mailer.send_email(email, subject, text):
+        return
+    # Local development escape hatch, explicit opt-in and never in
+    # production: log the link so the flow can be tested without a
+    # mail provider. Production logs never contain the token.
+    if (os.environ.get("EMAIL_DEV_LOG_RESET_LINK", "").strip().lower()
+            in ("1", "true", "yes") and not _is_production()):
+        logger.warning("DEV ONLY password reset link for %s: %s", email, reset_link)
+    else:
+        logger.warning(
+            "Password reset email could not be sent; check the mail "
+            "provider configuration (MAIL_PROVIDER/MAIL_FROM).")
+
+
+@router.post("/auth/forgot-password")
+def forgot_password(body: ForgotPasswordRequest, request: Request,
+                    background: BackgroundTasks):
+    rate_limit(request, "forgot-password", limit=10, window=900)
+    email = body.email.strip().lower()
+    rate_limit_key(f"forgot-password-email:{email}", limit=5, window=3600)
+    # Same work whether or not the account exists, and the email goes out
+    # after the response, so neither timing nor the body reveals it.
+    token = secrets.token_urlsafe(32)
+    token_hash = _reset_token_hash(token)
+    if EMAIL_RE.match(email):
+        with get_session() as session:
+            user = session.scalar(select(User).where(User.email == email))
+            if user is not None:
+                session.execute(
+                    update(PasswordResetToken)
+                    .where(PasswordResetToken.user_id == user.id,
+                           PasswordResetToken.used_at.is_(None))
+                    .values(used_at=utcnow()))
+                session.add(PasswordResetToken(
+                    user_id=user.id, token_hash=token_hash,
+                    expires_at=utcnow() + RESET_TOKEN_TTL))
+                session.commit()
+                reset_link = (f"{frontend_public_url()}/?reset_token="
+                              f"{urllib.parse.quote(token)}")
+                background.add_task(
+                    _deliver_reset_email, email, user.display_name, reset_link)
+    return dict(_FORGOT_RESPONSE)
+
+
+@router.post("/auth/reset-password")
+def reset_password(body: ResetPasswordRequest, request: Request):
+    rate_limit(request, "reset-password", limit=10, window=900)
+    token_hash = _reset_token_hash(body.token.strip())
+    invalid = HTTPException(
+        400, "This reset link is invalid or has expired. Request a new one.")
+    with get_session() as session:
+        row = session.scalar(select(PasswordResetToken).where(
+            PasswordResetToken.token_hash == token_hash))
+        if row is None or row.used_at is not None:
+            raise invalid
+        expires = row.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires < utcnow():
+            raise invalid
+        user = session.get(User, row.user_id)
+        if user is None:
+            raise invalid
+        user.password_hash = hash_password(body.password)
+        # Revoke every session issued before the reset.
+        user.token_version = (user.token_version or 0) + 1
+        session.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id,
+                   PasswordResetToken.used_at.is_(None))
+            .values(used_at=utcnow()))
+        session.commit()
+    return {"status": "password_updated"}
 
 
 @router.get("/auth/me")

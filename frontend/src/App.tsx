@@ -215,7 +215,7 @@ export default function App() {
   const [active, setActive] = useState(window.location.hash.slice(1) || 'home');
   const [menu, setMenu] = useState(false);
   const [finalMove, setFinalMove] = useState(true);
-  const [modal, setModal] = useState<'login' | 'signup' | 'profile' | null>(null);
+  const [modal, setModal] = useState<'login' | 'signup' | 'profile' | 'forgot' | 'reset' | null>(null);
   const [selected, setSelected] = useState<Position | null>(null);
   const [user, setUser] = useState<AccountUser | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(() => {
@@ -226,7 +226,9 @@ export default function App() {
   const [accountBusy, setAccountBusy] = useState('');
   const [accountNote, setAccountNote] = useState('');
   const [chesscomName, setChesscomName] = useState('');
-  const [authForm, setAuthForm] = useState({ displayName: '', email: '', password: '' });
+  const [authForm, setAuthForm] = useState({ displayName: '', email: '', password: '', confirmPassword: '' });
+  const [authNote, setAuthNote] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const name = user?.display_name ?? '';
   const [fen, setFen] = useState(opera.fen);
   const [pgn, setPgn] = useState('');
@@ -465,8 +467,9 @@ export default function App() {
     setFeedback('Added to the library for this session.');
   }
 
-  function openAccount(mode: 'login' | 'signup' | 'profile') {
+  function openAccount(mode: 'login' | 'signup' | 'profile' | 'forgot' | 'reset') {
     setAuthError('');
+    setAuthNote('');
     setAccountNote('');
     setModal(mode);
     setMenu(false);
@@ -493,6 +496,12 @@ export default function App() {
   useEffect(() => {
     if (authToken) void refreshAccount(authToken);
     const params = new URLSearchParams(window.location.search);
+    const reset = params.get('reset_token');
+    if (reset) {
+      setResetToken(reset);
+      setModal('reset');
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+    }
     const lichess = params.get('lichess');
     if (lichess) {
       setModal('profile');
@@ -524,6 +533,48 @@ export default function App() {
       setModal('profile');
       await refreshAccount(result.token);
       void syncLibrary(result.token);
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Something went wrong.');
+    } finally {
+      setAccountBusy('');
+    }
+  }
+
+  async function submitForgot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError('');
+    setAuthNote('');
+    setAccountBusy('forgot');
+    try {
+      await apiCall('/api/auth/forgot-password', null, {
+        method: 'POST',
+        body: JSON.stringify({ email: authForm.email }),
+      });
+      setAuthNote('If an account exists for that email, a password reset link is on its way. Check your inbox, the link works once and expires in 1 hour.');
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Something went wrong.');
+    } finally {
+      setAccountBusy('');
+    }
+  }
+
+  async function submitReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError('');
+    if (authForm.password !== authForm.confirmPassword) {
+      setAuthError('The two passwords do not match.');
+      return;
+    }
+    setAccountBusy('reset');
+    try {
+      await apiCall('/api/auth/reset-password', null, {
+        method: 'POST',
+        body: JSON.stringify({ token: resetToken, password: authForm.password }),
+      });
+      setResetToken('');
+      setAuthForm((form) => ({ ...form, password: '', confirmPassword: '' }));
+      openAccount('login');
+      setAuthNote('Password updated. Log in with your new password.');
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Something went wrong.');
     } finally {
@@ -826,7 +877,7 @@ export default function App() {
       <div className="mt-5 flex flex-wrap gap-3"><a href="#analyze" onClick={() => usePosition(selected)} className={primary}>Open in analyzer <Icon name="arrow" className="size-4" /></a><button type="button" aria-pressed={liked.includes(selected.id)} className={secondary} onClick={() => setLiked((current) => current.includes(selected.id) ? current.filter((id) => id !== selected.id) : [...current, selected.id])}><Icon name="heart" className={`size-4 ${liked.includes(selected.id) ? 'fill-wine text-wine' : ''}`} /> {liked.includes(selected.id) ? 'Favorited' : 'Add to favorites'}</button><button type="button" className={secondary} onClick={() => sharePosition(selected)}>Share</button></div>
       {shareNote && <p role="status" className="mt-3 text-sm text-clay">{shareNote}</p>}
     </Dialog>}
-    {modal && <Dialog title={modal === 'profile' ? 'Your account' : modal === 'login' ? 'Log in' : 'Join RateUrMate'} onClose={() => setModal(null)}>
+    {modal && <Dialog title={modal === 'profile' ? 'Your account' : modal === 'login' ? 'Log in' : modal === 'forgot' ? 'Reset your password' : modal === 'reset' ? 'Choose a new password' : 'Join RateUrMate'} onClose={() => setModal(null)}>
       {modal === 'profile' ? (!user ? <>
         <p className="leading-7 text-clay">Log in to connect Chess.com or Lichess and import your checkmates.</p>
         <div className="mt-5 flex flex-wrap gap-3">
@@ -938,7 +989,28 @@ export default function App() {
             });
           }}>Delete account</button>
         </div>
-      </>) : <form noValidate onSubmit={(event) => void submitAuth(event, modal)}>
+      </>) : modal === 'forgot' ? <form noValidate onSubmit={(event) => void submitForgot(event)}>
+        <p className="mb-5 leading-7 text-clay">Enter the email you signed up with and we will send you a link to choose a new password.</p>
+        <label htmlFor="forgot-email" className="mb-2 block text-sm font-bold">Email</label>
+        <input id="forgot-email" type="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} required autoComplete="email" className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="you@example.com" />
+        {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
+        {authNote && <p role="status" className="mt-3 border border-rule bg-parchment px-3 py-2 text-sm leading-6">{authNote}</p>}
+        <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>
+          {accountBusy === 'forgot' ? 'Sending...' : 'Send reset link'} <Icon name="arrow" className="size-4" />
+        </button>
+        <p className="mt-4 text-sm text-clay">Remembered it? <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('login')}>Log in</button></p>
+      </form> : modal === 'reset' ? <form noValidate onSubmit={(event) => void submitReset(event)}>
+        <p className="mb-5 leading-7 text-clay">Choose a new password for your RateUrMate account. This signs you out everywhere else.</p>
+        <label htmlFor="reset-password" className="mb-2 block text-sm font-bold">New password</label>
+        <input id="reset-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={8} autoComplete="new-password" className="mb-4 block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="At least 8 characters" />
+        <label htmlFor="reset-confirm" className="mb-2 block text-sm font-bold">Confirm new password</label>
+        <input id="reset-confirm" type="password" value={authForm.confirmPassword} onChange={(event) => setAuthForm({ ...authForm, confirmPassword: event.target.value })} required minLength={8} autoComplete="new-password" className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="Same password again" />
+        {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
+        <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>
+          {accountBusy === 'reset' ? 'Updating...' : 'Set new password'} <Icon name="arrow" className="size-4" />
+        </button>
+        <p className="mt-4 text-sm text-clay">Link expired? <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('forgot')}>Request a new one</button></p>
+      </form> : <form noValidate onSubmit={(event) => void submitAuth(event, modal)}>
         <p className="mb-5 leading-7 text-clay">{modal === 'signup'
           ? 'Create a real RateUrMate account to connect Chess.com or Lichess and import your most beautiful checkmates.'
           : 'Welcome back. Log in to your mates, studies and favorites.'}</p>
@@ -951,9 +1023,11 @@ export default function App() {
         <label htmlFor="auth-password" className="mb-2 block text-sm font-bold">Password</label>
         <input id="auth-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={modal === 'signup' ? 8 : 1} autoComplete={modal === 'signup' ? 'new-password' : 'current-password'} className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder={modal === 'signup' ? 'At least 8 characters' : 'Your password'} />
         {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
+        {authNote && <p role="status" className="mt-3 border border-rule bg-parchment px-3 py-2 text-sm leading-6">{authNote}</p>}
         <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>
           {accountBusy === modal ? 'Working...' : modal === 'signup' ? 'Create account' : 'Log in'} <Icon name="arrow" className="size-4" />
         </button>
+        {modal === 'login' && <p className="mt-4 text-sm text-clay"><button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('forgot')}>Forgot password?</button></p>}
         <p className="mt-4 text-sm text-clay">{modal === 'signup' ? 'Already have an account?' : 'New to RateUrMate?'} <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount(modal === 'signup' ? 'login' : 'signup')}>{modal === 'signup' ? 'Log in' : 'Sign up'}</button></p>
       </form>}
     </Dialog>}
