@@ -1,3 +1,5 @@
+import { libraryPositions } from './library';
+
 export const dimensions = [
   { name: 'Mating Elegance', icon: 'spark', description: 'The rarity of the pattern and the piece that delivers mate. A knight or pawn finish outscores a queen.' },
   { name: 'Tactical Beauty', icon: 'diamond', description: 'Sacrifices, double and discovered checks, quiet keys and only moves in the run-up to mate.' },
@@ -19,14 +21,12 @@ export type Position = {
   note: string;
 };
 
-export const positions: Position[] = [
-  { id: 'opera', title: 'The Opera Game', credit: 'Paul Morphy · Paris, 1858', move: '17. Rd8#', pattern: 'Opera mate', fen: '1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b - - 1 17', marks: ['d1', 'd8'], ratings: [77, 98, 51, 62, 86], score: 76, note: 'Morphy gives up the queen on b8. The rook then lands on d8, where the bishop on g5 protects it along the diagonal.' },
-  { id: 'smothered', title: 'The Smothered Mate', credit: 'Classic mating pattern', move: 'Nf7#', pattern: 'Smothered', fen: '6rk/5Npp/8/8/8/8/8/6K1 b - - 0 1', marks: ['', 'f7'], ratings: [98, 79, 98, 42, 98], score: 81, note: 'The defending king is trapped behind its own pieces. A single knight can deliver a check that cannot be blocked.' },
-  { id: 'boden', title: 'Boden’s Mate', credit: 'Classic mating pattern', move: 'Ba6#', pattern: 'Crossing bishops', fen: '2kr4/3p4/B7/8/5B2/8/8/6K1 b - - 0 1', marks: ['', 'a6'], ratings: [82, 62, 69, 82, 98], score: 77, note: 'The bishops use crossing diagonals to cut off the king, while its own rook and pawn take away the remaining escape squares.' },
-  { id: 'backrank', title: 'The Back-Rank Mate', credit: 'Classic mating pattern', move: 'Re8#', pattern: 'Back rank', fen: '4R1k1/5ppp/8/8/8/8/PPP2PPP/6K1 b - - 1 1', marks: ['', 'e8'], ratings: [46, 31, 63, 34, 44], score: 42, note: 'The rook controls the entire back rank while the king’s own pawns prevent it from stepping forward.' },
-  { id: 'epaulette', title: 'The Epaulette Mate', credit: 'Classic mating pattern', move: 'Qe7#', pattern: 'Epaulette', fen: '3rkr2/4Q3/4K3/8/8/8/8/8 b - - 0 1', marks: ['', 'e7'], ratings: [53, 56, 65, 39, 88], score: 58, note: 'The black rooks sit like shoulder pieces on either side of the king. The white king protects the queen on the seventh rank.' },
-  { id: 'anastasia', title: 'Anastasia’s Mate', credit: 'Classic mating pattern', move: 'Rh1#', pattern: 'Knight and rook', fen: '7k/4N1p1/8/8/8/8/8/4K2R b - - 0 1', marks: ['', 'h1'], ratings: [68, 41, 41, 72, 74], score: 58, note: 'The rook checks down the h-file while the knight guards g8. The pawn on g7 closes off the last route out.' },
-];
+// The library is the verified 51-mate dataset with engine-computed scores
+// (see library.ts). The Opera entry keeps its from/to marks for the hero.
+export const positions: Position[] = libraryPositions.map((position) =>
+  position.id === 'opera-morphy-1858'
+    ? { ...position, move: '17. Rd8#', marks: ['d1', 'd8'] }
+    : position);
 
 // Public MBI dimension weights, shared with the backend engine.
 export const dimensionWeights = [0.15, 0.25, 0.2, 0.25, 0.15];

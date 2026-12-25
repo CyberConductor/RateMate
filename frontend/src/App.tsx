@@ -87,7 +87,7 @@ function Score({ position }: { position: Position }) {
 function Breakdown({ position }: { position: Position }) {
   return <ul className="space-y-3" aria-label="Score breakdown">
     {dimensions.map((dimension, i) => <li key={dimension.name} className="grid grid-cols-[minmax(100px,1fr)_1fr_27px] items-center gap-3 text-sm">
-      <span>{dimension.name}</span><span className="h-1 bg-rule" aria-hidden="true"><span className="block h-full bg-wine" style={{ width: `${position.ratings[i]}%` }} /></span><span className="text-right font-bold tabular-nums">{position.ratings[i]}</span>
+      <span>{dimension.name}</span><span className="h-1 bg-rule" aria-hidden="true"><span className="block h-full bg-wine" style={{ width: `${Math.max(0, Math.min(100, Math.round(position.ratings[i])))}%` }} /></span><span className="text-right font-bold tabular-nums">{Math.round(position.ratings[i])}</span>
     </li>)}
   </ul>;
 }
@@ -113,7 +113,11 @@ function Dialog({ title: heading, children, onClose }: { title: string; children
     const dialog = ref.current;
     if (!dialog) return;
     const previous = document.activeElement;
+    const scrollY = window.scrollY;
     dialog.showModal();
+    // showModal autofocus can scroll the page behind the dialog; restore it.
+    window.scrollTo(0, scrollY);
+    dialog.querySelector<HTMLElement>('button, input')?.focus({ preventScroll: true });
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
@@ -144,11 +148,32 @@ export default function App() {
   const [analysis, setAnalysis] = useState<Position>(opera);
   const [feedback, setFeedback] = useState('');
   const [flip, setFlip] = useState(false);
-  const [saved, setSaved] = useState<Position[]>([]);
-  const [liked, setLiked] = useState<string[]>([]);
+  const [saved, setSaved] = useState<Position[]>(() => {
+    try { return JSON.parse(localStorage.getItem('rateurmate-saved') ?? '[]'); }
+    catch { return []; }
+  });
+  const [liked, setLiked] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('rateurmate-liked') ?? '[]'); }
+    catch { return []; }
+  });
+  const [analysisLabel, setAnalysisLabel] = useState('Curated example');
+  const [analysisStale, setAnalysisStale] = useState(false);
+  const [nameError, setNameError] = useState('');
+  const [sort, setSort] = useState<'score-desc' | 'score-asc' | 'title'>('score-desc');
+  const [scoreRange, setScoreRange] = useState('All scores');
+  const [shareNote, setShareNote] = useState('');
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const mateOfDay = positions[Math.floor(Date.parse(todayKey) / 86400000) % positions.length];
+  const [guess, setGuess] = useState(50);
+  const [guessResult, setGuessResult] = useState<{ guess: number; actual: number } | null>(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem('rateurmate-guess') ?? 'null');
+      return stored && stored.date === new Date().toISOString().slice(0, 10) ? stored : null;
+    } catch { return null; }
+  });
   const [filter, setFilter] = useState('All patterns');
   const [query, setQuery] = useState('');
-  const [ranking, setRanking] = useState<'curated' | 'session'>('curated');
+  const [ranking, setRanking] = useState<'curated' | 'session' | 'favorites'>('curated');
   const [pairIndex, setPairIndex] = useState(0);
   const [votes, setVotes] = useState<Record<string, number>>(() => {
     try { return JSON.parse(localStorage.getItem('rateurmate-votes') ?? '{}'); }
@@ -161,13 +186,48 @@ export default function App() {
     return () => window.removeEventListener('hashchange', update);
   }, []);
 
+  useEffect(() => {
+    // Deep links: /#leaderboard must scroll on first load, and clean paths
+    // like /analyze (served by the SPA fallback) map to their section.
+    const pathSection = window.location.pathname.replace(/^\/+|\/+$/g, '');
+    const section = window.location.hash.slice(1)
+      || (links.some(([id]) => id === pathSection) ? pathSection : '');
+    if (!section || section === 'home') return;
+    if (!window.location.hash) window.history.replaceState(null, '', `/#${section}`);
+    setActive(section);
+    const timer = window.setTimeout(() => {
+      document.getElementById(section)?.scrollIntoView();
+    }, 60);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem('rateurmate-saved', JSON.stringify(saved)); } catch { /* private mode */ }
+  }, [saved]);
+  useEffect(() => {
+    try { localStorage.setItem('rateurmate-liked', JSON.stringify(liked)); } catch { /* private mode */ }
+  }, [liked]);
+
   const allPositions = [...positions, ...saved];
   const patterns = ['All patterns', ...new Set(allPositions.map((position) => position.pattern))];
-  const filtered = allPositions.filter((position) => (filter === 'All patterns' || position.pattern === filter) &&
-    [position.title, position.credit, position.pattern, position.move].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-  const ranked = [...(ranking === 'curated' ? positions : saved)].sort((a, b) => scoreOf(b) - scoreOf(a));
+  const inScoreRange = (position: Position) => scoreRange === 'All scores'
+    || (scoreRange === '80 and above' && scoreOf(position) >= 80)
+    || (scoreRange === '60 to 79' && scoreOf(position) >= 60 && scoreOf(position) < 80)
+    || (scoreRange === 'Below 60' && scoreOf(position) < 60);
+  const filtered = allPositions
+    .filter((position) => (filter === 'All patterns' || position.pattern === filter) && inScoreRange(position) &&
+      [position.title, position.credit, position.pattern, position.move].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title)
+      : sort === 'score-asc' ? scoreOf(a) - scoreOf(b)
+      : scoreOf(b) - scoreOf(a));
+  const favoritePositions = allPositions.filter((position) => liked.includes(position.id));
+  const ranked = [...(ranking === 'curated' ? positions : ranking === 'session' ? saved : favoritePositions)]
+    .sort((a, b) => scoreOf(b) - scoreOf(a) || a.title.localeCompare(b.title));
   const pairA = positions[pairIndex % positions.length];
-  const pairB = positions[(pairIndex + 2) % positions.length];
+  const pairB = positions[(pairIndex * 7 + 13) % positions.length === pairIndex % positions.length
+    ? (pairIndex + 1) % positions.length
+    : (pairIndex * 7 + 13) % positions.length];
   const totalVotes = Object.values(votes).reduce((sum, n) => sum + n, 0);
   function voteFor(position: Position) {
     const next = { ...votes, [position.id]: (votes[position.id] ?? 0) + 1 };
@@ -179,20 +239,61 @@ export default function App() {
 
   function usePosition(position: Position) {
     setFen(position.fen);
+    setPgn('');
     setAnalysis(position);
+    setAnalysisLabel(saved.some((entry) => entry.id === position.id) ? 'Session study' : 'Curated example');
+    setAnalysisStale(false);
     setFeedback('');
     setFlip(false);
     setSelected(null);
   }
 
+  function resetAnalyzer() {
+    setPgn('');
+    setFen(opera.fen);
+    setAnalysis(opera);
+    setAnalysisLabel('Curated example');
+    setAnalysisStale(false);
+    setFeedback('');
+    setFlip(false);
+  }
+
+  async function sharePosition(position: Position) {
+    const text = `${position.title}: ${scoreOf(position)} MBI on RateUrMate. How beautiful is your mate?`;
+    const url = `${window.location.origin}/#explore`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'RateUrMate', text, url });
+        setShareNote('Shared.');
+      } else {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        setShareNote('Share text copied to clipboard.');
+      }
+    } catch {
+      setShareNote('Sharing was cancelled or is not available in this browser.');
+    }
+  }
+
+  function submitGuess() {
+    const result = { date: todayKey, guess, actual: scoreOf(mateOfDay) };
+    setGuessResult(result);
+    try { localStorage.setItem('rateurmate-guess', JSON.stringify(result)); } catch { /* private mode */ }
+  }
+
   async function analyze(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!pgn.trim() && !fen.trim()) {
+      setAnalysisStale(true);
+      setFeedback('Paste a completed PGN or a final checkmate FEN first.');
+      return;
+    }
     if (pgn.trim()) {
       // In production there is no safe default API address: falling back to
       // localhost would send visitors' browsers to their own machine.
       const apiBase = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '')
         || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '');
       if (!apiBase) {
+        setAnalysisStale(true);
         setFeedback('Full PGN analysis is not connected yet. You can still paste a final FEN for a position-only studio estimate.');
         return;
       }
@@ -208,10 +309,12 @@ export default function App() {
         });
         const result = await response.json().catch(() => null);
         if (!result) {
+          setAnalysisStale(true);
           setFeedback('The MBI engine returned an unreadable response. Please try again in a moment, or paste a final FEN for a position-only studio estimate.');
           return;
         }
         if (!response.ok) {
+          setAnalysisStale(true);
           setFeedback(result.detail || 'PGN analysis failed.');
           return;
         }
@@ -238,10 +341,13 @@ export default function App() {
           ].join('. ') || result.explanations.join(' '),
         };
         setAnalysis(apiAnalysis);
+        setAnalysisLabel('Your PGN analysis');
+        setAnalysisStale(false);
         setFen(result.position.fen_after_mate);
-        setFeedback(`MBI ${Math.round(result.mbi_score)} / 100 (${result.scoring_status}).`);
+        setFeedback(`MBI ${scoreOf(apiAnalysis)} / 100 (${result.scoring_status}).`);
         setFlip(false);
       } catch (error) {
+        setAnalysisStale(true);
         setFeedback(error instanceof DOMException && error.name === 'AbortError'
           ? 'The MBI engine took too long to wake up. Please try the PGN again, or paste a final FEN for a position-only studio estimate.'
           : 'Could not reach the MBI backend. You can still paste a final FEN for a position-only studio estimate.');
@@ -252,12 +358,15 @@ export default function App() {
     }
     const result = checkmate(fen);
     if (typeof result === 'string') {
+      setAnalysisStale(true);
       setFeedback(result);
       return;
     }
     const match = allPositions.find((position) => position.fen.split(' ').slice(0, 2).join(' ') === result.fen.split(' ').slice(0, 2).join(' '));
     setAnalysis(match ?? result);
-    setFeedback(match ? `Matched the library entry: ${match.title}.` : 'Checkmate verified. This MBI is a position-only estimate.');
+    setAnalysisLabel(match ? 'Curated example' : 'Studio estimate');
+    setAnalysisStale(false);
+    setFeedback(match ? `Matched the library entry: ${match.title}. MBI ${scoreOf(match)} / 100.` : `Checkmate verified. MBI ${scoreOf(result)} / 100, a position-only estimate.`);
     setFlip(false);
   }
 
@@ -266,11 +375,14 @@ export default function App() {
     const entry = { ...analysis, title: `Studio study ${saved.length + 1}`, credit: name || 'Session study' };
     setSaved((entries) => [...entries, entry]);
     setAnalysis(entry);
+    setAnalysisLabel('Session study');
+    setAnalysisStale(false);
     setFeedback('Added to the library for this session.');
   }
 
   function openAccount(mode: 'login' | 'signup' | 'profile') {
     setDraftName(name);
+    setNameError('');
     setModal(mode);
     setMenu(false);
   }
@@ -370,22 +482,24 @@ export default function App() {
               <p className={`${overline} text-rose`}>The analysis studio</p>
               <h2 id="analyzer-title" className={`${title} mt-4`}>Look closer at<br className="hidden sm:block" /> <em className="font-normal text-rose">the last move.</em></h2>
               <p className="mt-5 max-w-[415px] leading-7 text-[#dbcec3]">Paste a completed PGN for backend MBI analysis, or paste a final checkmate FEN for a position-only studio estimate.</p>
-              <form onSubmit={analyze} className="mt-7 space-y-3">
+              <form onSubmit={analyze} noValidate className="mt-7 space-y-3">
                 <label htmlFor="pgn" className="block text-sm font-bold">Completed PGN (recommended)</label>
                 <textarea id="pgn" rows={5} value={pgn} onChange={(event) => { setPgn(event.target.value); setFeedback(''); }} spellCheck={false} placeholder={'[Result "1-0"]\n\n1. ...'} className="w-full max-w-lg resize-y border border-[#75655c] bg-[#2d2522] px-3 py-3 font-mono text-sm text-paper" />
                 <label htmlFor="fen" className="block text-sm font-bold">Final position (FEN)</label>
-                <textarea id="fen" rows={2} value={fen} onChange={(event) => { setFen(event.target.value); setFeedback(''); }} required={!pgn.trim()} spellCheck={false} className="w-full max-w-lg resize-y border border-[#75655c] bg-[#2d2522] px-3 py-3 font-mono text-sm text-paper" />
-                <div className="flex flex-wrap gap-3"><button className={primary} type="submit">Analyze position <Icon name="arrow" className="size-4" /></button><button className={`${control} border border-white/30 hover:border-rose hover:text-rose`} type="button" onClick={() => usePosition(opera)}>Load example</button></div>
+                <textarea id="fen" rows={2} value={fen} onChange={(event) => { setFen(event.target.value); setFeedback(''); }} spellCheck={false} placeholder="Paste the final checkmate position" className="w-full max-w-lg resize-y border border-[#75655c] bg-[#2d2522] px-3 py-3 font-mono text-sm text-paper" />
+                <div className="flex flex-wrap gap-3"><button className={primary} type="submit">Analyze position <Icon name="arrow" className="size-4" /></button><button className={`${control} border border-white/30 hover:border-rose hover:text-rose`} type="button" onClick={() => usePosition(opera)}>Load example</button><button className={`${control} border border-white/30 hover:border-rose hover:text-rose`} type="button" onClick={resetAnalyzer}>Reset</button></div>
                 <p role="status" className="min-h-6 text-sm leading-6 text-rose">{feedback}</p>
               </form>
             </div>
             <div className="self-center bg-paper p-4 text-ink sm:p-6">
-              <div className="mb-4 flex items-start justify-between gap-3"><div><p className={`${overline} text-wine`}>{analysis.id.startsWith('studio-') ? 'Studio estimate' : 'Curated example'}</p><h3 className="mt-1 font-editorial text-2xl leading-tight">{analysis.title}</h3></div><Score position={analysis} /></div>
-              <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(175px,1fr)] sm:items-center">
+              <div className="mb-4 flex items-start justify-between gap-3"><div><p className={`${overline} text-wine`}>{analysisLabel}{analysisStale ? ' · previous result' : ''}</p><h3 className="mt-1 font-editorial text-2xl leading-tight">{analysis.title}</h3></div><Score position={analysis} /></div>
+              {analysisStale && <p role="status" className="mb-3 border border-rule bg-parchment px-3 py-2 text-sm text-clay">The last input could not be analyzed, so this is the previous result, not a new score.</p>}
+              <div className={`grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(175px,1fr)] sm:items-center ${analysisStale ? 'opacity-60' : ''}`}>
                 <div className="border border-[#6c554a] bg-[#342927] p-1.5"><Board fen={analysis.fen} marks={analysis.marks} flip={flip} label={`${analysis.title} board, ${flip ? 'black' : 'white'} at bottom`} /></div>
                 <Breakdown position={analysis} />
               </div>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><button type="button" onClick={() => setFlip(!flip)} aria-pressed={flip} className={`${control} px-0 text-wine underline underline-offset-4`}>Flip board</button>{!existing ? <button type="button" className={secondary} onClick={saveAnalysis}>Save to session library</button> : <span className="text-sm text-clay">In the library</span>}</div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><button type="button" onClick={() => setFlip(!flip)} aria-pressed={flip} className={`${control} px-0 text-wine underline underline-offset-4`}>Flip board</button><span className="flex flex-wrap items-center gap-2"><button type="button" className={secondary} onClick={() => sharePosition(analysis)}>Share</button>{!existing ? <button type="button" className={secondary} onClick={saveAnalysis}>Save to session library</button> : <span className="text-sm text-clay">In the library</span>}</span></div>
+              {shareNote && <p role="status" className="mt-2 text-sm text-clay">{shareNote}</p>}
             </div>
           </div>
         </section>
@@ -395,10 +509,12 @@ export default function App() {
             <SectionLabel>The archive</SectionLabel>
             <h2 id="library-title" className={`${title} mt-4`}>The checkmate <em className="font-normal text-wine">library.</em></h2>
             <div className="mt-6 flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
-              <p className="max-w-md leading-7 text-clay">Browse famous finishes and classic mating patterns. Open a position to see what makes it work.</p>
+              <p className="max-w-md leading-7 text-clay">Browse 51 verified finishes, from legendary games to plain mates, every score computed by the MBI engine. Open a position to see what makes it work.</p>
               <div className="flex w-full flex-wrap gap-2 sm:w-auto">
                 <label className="flex min-h-11 flex-auto items-center gap-2 border border-[#a69a8d] px-3 text-sm sm:flex-none"><Icon name="search" className="size-4 shrink-0" /><span className="sr-only">Search library</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search positions" className="min-w-0 w-full bg-transparent sm:w-34" /></label>
                 <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter by pattern</span><select className="w-full bg-paper" value={filter} onChange={(event) => setFilter(event.target.value)}>{patterns.map((pattern) => <option key={pattern}>{pattern}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter by score</span><select className="w-full bg-paper" value={scoreRange} onChange={(event) => setScoreRange(event.target.value)}>{['All scores', '80 and above', '60 to 79', 'Below 60'].map((range) => <option key={range}>{range}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Sort positions</span><select className="w-full bg-paper" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="score-desc">Highest MBI</option><option value="score-asc">Lowest MBI</option><option value="title">Name A to Z</option></select></label>
               </div>
             </div>
             <p role="status" className="mt-4 text-sm text-clay">{filtered.length} {filtered.length === 1 ? 'position' : 'positions'}</p>
@@ -417,20 +533,39 @@ export default function App() {
             <div>
               <SectionLabel>The community</SectionLabel>
               <h2 id="community-title" className={`${title} mt-4`}>Good mates deserve<br className="hidden xl:block" /> <em className="font-normal text-wine">good company.</em></h2>
-              <p className="mt-5 max-w-[390px] leading-7 text-clay">Find a finish you love, leave a vote for it, or bring a position of your own to the studio. Your votes and studies stay in this session.</p>
-              <div className="mt-6 flex flex-wrap gap-3"><a href="#explore" className={primary}>Find a favorite <Icon name="arrow" className="size-4" /></a><span className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-wine"><Icon name="heart" /> {liked.length} {liked.length === 1 ? 'favorite' : 'favorites'} this session</span></div>
+              <p className="mt-5 max-w-[390px] leading-7 text-clay">Guess today's MBI, vote on which mate is more beautiful, or bring a position of your own to the studio. Votes, favorites, studies and guesses are stored locally in this browser for now, with no account needed.</p>
+              <div className="mt-6 flex flex-wrap gap-3"><a href="#explore" className={primary}>Find a favorite <Icon name="arrow" className="size-4" /></a><span className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-wine"><Icon name="heart" /> {liked.length} {liked.length === 1 ? 'favorite' : 'favorites'} saved locally</span></div>
             </div>
             <div id="leaderboard" className="min-w-0 scroll-mt-6 border-t-2 border-wine bg-paper p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-editorial text-3xl">Leaderboard</h3><Icon name="spark" className="size-5 text-wine" /></div>
               <div className="mt-3 flex flex-wrap gap-1 border-b border-rule" role="group" aria-label="Leaderboard scope">
-                {(['curated', 'session'] as const).map((scope) => <button type="button" key={scope} aria-pressed={ranking === scope} onClick={() => setRanking(scope)} className={`${control} px-2 sm:px-3 ${ranking === scope ? 'border-b-2 border-wine text-wine' : 'text-clay hover:text-wine'}`}>{scope === 'curated' ? 'Curated positions' : 'Session studies'}</button>)}
+                {([['curated', 'Top mates'], ['session', 'My studies'], ['favorites', 'Favorites']] as const).map(([scope, label]) => <button type="button" key={scope} aria-pressed={ranking === scope} onClick={() => setRanking(scope)} className={`${control} px-2 sm:px-3 ${ranking === scope ? 'border-b-2 border-wine text-wine' : 'text-clay hover:text-wine'}`}>{label}</button>)}
               </div>
-              {ranked.length === 0 ? <p className="py-5 text-sm leading-6 text-clay">No studies yet. <a href="#analyze" className="font-bold text-wine underline underline-offset-4">Analyze and save a mate</a> to add it here.</p> : <ol className="mt-1">
+              {ranked.length === 0 ? <p className="py-5 text-sm leading-6 text-clay">{ranking === 'favorites' ? <>No favorites yet. <a href="#explore" className="font-bold text-wine underline underline-offset-4">Browse the library</a> and favorite a mate to pin it here.</> : <>No studies yet. <a href="#analyze" className="font-bold text-wine underline underline-offset-4">Analyze and save a mate</a> to add it here.</>}</p> : <ol className="mt-1">
                 {ranked.map((position, i) => <li key={position.id}><button type="button" onClick={() => setSelected(position)} className="group grid min-h-[51px] w-full grid-cols-[25px_minmax(0,1fr)_auto] items-center gap-2 border-b border-rule py-2.5 text-left sm:gap-3"><span className="text-sm tabular-nums text-clay">{String(i + 1).padStart(2, '0')}</span><span className="text-sm font-bold group-hover:text-wine">{position.title}</span><span className="text-sm font-bold whitespace-nowrap text-wine">{scoreOf(position)} MBI</span></button></li>)}
               </ol>}
             </div>
           </div>
           <div className={`${frame} pb-15 sm:pb-20`}>
+            <div className="mb-8 border-t-2 border-wine bg-paper p-4 sm:p-6">
+              <p className={`${overline} text-wine`}>Mate of the day</p>
+              <div className="mt-3 grid gap-6 sm:grid-cols-[minmax(0,320px)_1fr] sm:items-center">
+                <div className="bg-[#342927] p-2"><Board fen={mateOfDay.fen} marks={mateOfDay.marks} label={`${mateOfDay.title} final position`} /></div>
+                <div>
+                  <h3 className="font-editorial text-3xl">{mateOfDay.title}</h3>
+                  <p className="mt-1 text-sm text-clay">{mateOfDay.credit} · {mateOfDay.pattern}{mateOfDay.move ? ` · ${mateOfDay.move}` : ''}</p>
+                  {guessResult ? <>
+                    <p role="status" className="mt-4 leading-7">You guessed <strong>{guessResult.guess}</strong>. The engine gives it <strong className="text-wine">{guessResult.actual} MBI</strong>. {Math.abs(guessResult.guess - guessResult.actual) <= 5 ? 'Nearly exact. The index agrees with your eye.' : Math.abs(guessResult.guess - guessResult.actual) <= 15 ? 'Close. Beauty is partly in the eye of the beholder.' : 'Far apart this time. Open it in the library to see why.'}</p>
+                    <div className="mt-4 flex flex-wrap gap-3"><button type="button" className={secondary} onClick={() => setSelected(mateOfDay)}>See the breakdown</button><button type="button" className={secondary} onClick={() => sharePosition(mateOfDay)}>Share</button></div>
+                  </> : <>
+                    <p className="mt-4 max-w-md leading-7 text-clay">How beautiful is this finish? Guess its Mate Beauty Index, then reveal the engine score. One guess a day, stored locally in this browser.</p>
+                    <label htmlFor="mbi-guess" className="mt-4 block text-sm font-bold">Your guess: {guess} MBI</label>
+                    <input id="mbi-guess" type="range" min={0} max={100} value={guess} onChange={(event) => setGuess(Number(event.target.value))} className="mt-2 w-full max-w-md accent-[#7a2e3f]" />
+                    <div className="mt-3"><button type="button" className={primary} onClick={submitGuess}>Reveal the score</button></div>
+                  </>}
+                </div>
+              </div>
+            </div>
             <div className="border-t-2 border-wine bg-paper p-4 sm:p-6">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
@@ -479,16 +614,18 @@ export default function App() {
         <div className="border border-[#6c554a] bg-[#342927] p-2"><Board fen={selected.fen} marks={selected.marks} coordinates label={`${selected.title}, final position`} /></div>
         <div><p className="text-sm text-clay">{selected.credit}{selected.move ? ` · ${selected.move}` : ''}</p><div className="my-3"><Score position={selected} /></div><p className="mb-4 text-sm leading-6 text-clay">{selected.note}</p><Breakdown position={selected} /></div>
       </div>
-      <div className="mt-5 flex flex-wrap gap-3"><a href="#analyze" onClick={() => usePosition(selected)} className={primary}>Open in analyzer <Icon name="arrow" className="size-4" /></a><button type="button" aria-pressed={liked.includes(selected.id)} className={secondary} onClick={() => setLiked((current) => current.includes(selected.id) ? current.filter((id) => id !== selected.id) : [...current, selected.id])}><Icon name="heart" className={`size-4 ${liked.includes(selected.id) ? 'fill-wine text-wine' : ''}`} /> {liked.includes(selected.id) ? 'Favorited' : 'Add to favorites'}</button></div>
+      <div className="mt-5 flex flex-wrap gap-3"><a href="#analyze" onClick={() => usePosition(selected)} className={primary}>Open in analyzer <Icon name="arrow" className="size-4" /></a><button type="button" aria-pressed={liked.includes(selected.id)} className={secondary} onClick={() => setLiked((current) => current.includes(selected.id) ? current.filter((id) => id !== selected.id) : [...current, selected.id])}><Icon name="heart" className={`size-4 ${liked.includes(selected.id) ? 'fill-wine text-wine' : ''}`} /> {liked.includes(selected.id) ? 'Favorited' : 'Add to favorites'}</button><button type="button" className={secondary} onClick={() => sharePosition(selected)}>Share</button></div>
+      {shareNote && <p role="status" className="mt-3 text-sm text-clay">{shareNote}</p>}
     </Dialog>}
     {modal && <Dialog title={modal === 'profile' ? 'Session profile' : modal === 'login' ? 'Log in to the demo' : 'Join RateUrMate'} onClose={() => setModal(null)}>
       {modal === 'profile' ? <>
-        <p className="leading-7 text-clay">You’re browsing as <strong className="text-ink">{name}</strong>. You have {liked.length} {liked.length === 1 ? 'favorite' : 'favorites'} and {saved.length} saved {saved.length === 1 ? 'study' : 'studies'} in this session.</p>
+        <p className="leading-7 text-clay">You’re browsing as <strong className="text-ink">{name}</strong>. You have {liked.length} {liked.length === 1 ? 'favorite' : 'favorites'} and {saved.length} saved {saved.length === 1 ? 'study' : 'studies'} saved locally in this browser.</p>
         <button type="button" className={`${secondary} mt-5`} onClick={() => { setName(''); setModal(null); }}>End demo session</button>
-      </> : <form onSubmit={(event) => { event.preventDefault(); if (draftName.trim()) { setName(draftName.trim()); setModal(null); } }}>
+      </> : <form noValidate onSubmit={(event) => { event.preventDefault(); if (!draftName.trim()) { setNameError('Please enter a display name. Spaces alone do not count.'); return; } setName(draftName.trim()); setNameError(''); setModal(null); }}>
         <p className="mb-5 leading-7 text-clay">Choose a display name to try a session profile. This frontend demo doesn’t create an account or save credentials.</p>
         <label htmlFor="demo-name" className="mb-2 block text-sm font-bold">Display name</label>
-        <input id="demo-name" value={draftName} onChange={(event) => setDraftName(event.target.value)} required maxLength={32} className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="e.g. The Open File" />
+        <input id="demo-name" value={draftName} onChange={(event) => { setDraftName(event.target.value); setNameError(''); }} aria-invalid={Boolean(nameError)} aria-describedby={nameError ? 'demo-name-error' : undefined} maxLength={32} className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="e.g. The Open File" />
+        {nameError && <p id="demo-name-error" role="alert" className="mt-2 text-sm font-bold text-wine">{nameError}</p>}
         <button type="submit" className={`${primary} mt-5`}>Continue in this session <Icon name="arrow" className="size-4" /></button>
       </form>}
     </Dialog>}
