@@ -522,25 +522,97 @@ def disconnect(provider: str, user: User = Depends(current_user)):
 
 # --- Import --------------------------------------------------------------
 
-def mate_payload(mate: ImportedMate) -> dict:
+_PGN_HEADER_RE = re.compile(r'\[(\w+)\s+"([^"]*)"\]')
+
+
+def parse_pgn_headers(pgn: str) -> dict:
+    """PGN tag pairs as a dict; later duplicates win, as in most parsers."""
+    return {name: value for name, value in _PGN_HEADER_RE.findall(pgn or "")}
+
+
+def linked_accounts_map(session, user_id: int) -> dict:
+    accounts = session.scalars(select(LinkedAccount).where(
+        LinkedAccount.user_id == user_id)).all()
+    return {account.provider: account for account in accounts}
+
+
+def mate_is_verified(mate: ImportedMate, accounts_by_provider: dict) -> bool:
+    """True when the mate came from a verified linked account.
+
+    Lichess linking goes through OAuth, so a linked Lichess account is
+    verified by construction; Chess.com needs the profile-code flag.
+    When the PGN names the player, it must match the linked username, so
+    re-linking a different (verified) account does not retroactively
+    verify mates imported from someone else's games.
+    """
+    account = (accounts_by_provider or {}).get(mate.provider)
+    if account is None:
+        return False
+    if mate.provider == "chesscom" and not account.verified:
+        return False
+    if mate.provider not in ("chesscom", "lichess"):
+        return False
+    headers = parse_pgn_headers(mate.pgn)
+    player_name = headers.get(
+        "White" if mate.player_color == "white" else "Black", "").strip()
+    if player_name and player_name.lower() != (account.username_lower or ""):
+        return False
+    return True
+
+
+def mate_payload(mate: ImportedMate, verified: bool = False) -> dict:
     return {
         "id": mate.id,
         "provider": mate.provider,
+        "source": mate.provider,
         "source_url": mate.source_url,
         "opponent": mate.opponent_username,
         "player_color": mate.player_color,
         "player_rating": mate.player_rating,
         "opponent_rating": mate.opponent_rating,
         "time_class": mate.time_class,
+        "time_control": parse_pgn_headers(mate.pgn).get("TimeControl")
+        or mate.time_class or None,
         "rated": mate.rated,
         "played_at": mate.played_at.isoformat() if mate.played_at else None,
         "final_fen": mate.final_fen,
         "mating_move": mate.mating_move,
         "patterns": json.loads(mate.patterns_json or "[]"),
         "mbi_score": mate.mbi_score,
+        "mbi": mate.mbi_score,
         "components": json.loads(mate.components_json or "{}"),
         "dimension_scores": json.loads(mate.dimension_scores_json or "{}"),
         "scoring_version": mate.scoring_version,
+        "published": bool(mate.published),
+        "verified": bool(verified),
+        "can_publish": bool(verified),
+    }
+
+
+def mate_detail_payload(mate: ImportedMate, verified: bool = False) -> dict:
+    payload = mate_payload(mate, verified=verified)
+    payload["pgn"] = mate.pgn or ""
+    payload["headers"] = parse_pgn_headers(mate.pgn)
+    return payload
+
+
+def public_mate_payload(mate: ImportedMate) -> dict:
+    """Leaderboard-safe mate fields: never the PGN, never owner identity
+    beyond the display name the caller adds."""
+    return {
+        "id": mate.id,
+        "opponent": mate.opponent_username,
+        "player_rating": mate.player_rating,
+        "opponent_rating": mate.opponent_rating,
+        "mbi": mate.mbi_score,
+        "mbi_score": mate.mbi_score,
+        "patterns": json.loads(mate.patterns_json or "[]"),
+        "played_at": mate.played_at.isoformat() if mate.played_at else None,
+        "source": mate.provider,
+        "provider": mate.provider,
+        "final_fen": mate.final_fen,
+        "mating_move": mate.mating_move,
+        "components": json.loads(mate.components_json or "{}"),
     }
 
 
@@ -673,12 +745,15 @@ def import_games(provider: str, user: User = Depends(current_user)):
             ImportedMate.user_id == user.id,
             ImportedMate.provider == provider).order_by(
             ImportedMate.mbi_score.desc())).all()
+        accounts = {provider: account}
+        payloads = [mate_payload(m, verified=mate_is_verified(m, accounts))
+                    for m in mates]
         return {
             "provider": provider,
             **counts,
             "account": account_payload(account),
-            "mates": [mate_payload(m) for m in mates],
-            "best_mate": mate_payload(mates[0]) if mates else None,
+            "mates": payloads,
+            "best_mate": payloads[0] if payloads else None,
         }
 
 
@@ -689,5 +764,107 @@ def my_mates(provider: str = "", user: User = Depends(current_user)):
         if provider in ("chesscom", "lichess"):
             query = query.where(ImportedMate.provider == provider)
         mates = session.scalars(query.order_by(ImportedMate.mbi_score.desc())).all()
-        return {"mates": [mate_payload(m) for m in mates],
-                "best_mate": mate_payload(mates[0]) if mates else None}
+        accounts = linked_accounts_map(session, user.id)
+        payloads = [mate_payload(m, verified=mate_is_verified(m, accounts))
+                    for m in mates]
+        return {"mates": payloads,
+                "best_mate": payloads[0] if payloads else None}
+
+
+# --- Mate detail, publishing and public leaderboards ---------------------
+# Mates only ever enter imported_mates through Chess.com/Lichess import
+# (there is no manual-PGN path), and only mates from a verified linked
+# account may be published. Unpublished mates are private to their owner.
+
+def _owned_mate(session, user_id: int, mate_id: int) -> ImportedMate:
+    mate = session.get(ImportedMate, mate_id)
+    # 404 (not 403) for another user's mate, so ids do not leak existence.
+    if mate is None or mate.user_id != user_id:
+        raise HTTPException(404, "Mate not found.")
+    return mate
+
+
+@router.get("/mates/{mate_id}")
+def get_mate(mate_id: int, user: User = Depends(current_user)):
+    with get_session() as session:
+        mate = _owned_mate(session, user.id, mate_id)
+        verified = mate_is_verified(mate, linked_accounts_map(session, user.id))
+        return {"mate": mate_detail_payload(mate, verified=verified)}
+
+
+class PublishRequest(BaseModel):
+    published: bool
+
+
+@router.post("/mates/{mate_id}/publish")
+def publish_mate(mate_id: int, body: PublishRequest,
+                 user: User = Depends(current_user)):
+    with get_session() as session:
+        mate = _owned_mate(session, user.id, mate_id)
+        verified = mate_is_verified(mate, linked_accounts_map(session, user.id))
+        if body.published and not mate.published and not verified:
+            if mate.provider == "chesscom":
+                detail = ("Verify your Chess.com account before publishing "
+                          "this mate to the leaderboard.")
+            else:
+                detail = ("Link and verify the account this mate came from "
+                          "before publishing it to the leaderboard.")
+            raise HTTPException(403, detail)
+        # Unpublishing is always allowed for the owner.
+        mate.published = bool(body.published)
+        session.commit()
+        session.refresh(mate)
+        return {"mate": mate_payload(mate, verified=verified)}
+
+
+@router.get("/leaderboard/mates")
+def leaderboard_mates(limit: int = 50):
+    limit = max(1, min(limit, 100))
+    with get_session() as session:
+        rows = session.execute(
+            select(ImportedMate, User.display_name)
+            .join(User, User.id == ImportedMate.user_id)
+            .where(ImportedMate.published.is_(True))
+            .order_by(ImportedMate.mbi_score.desc(), ImportedMate.id.asc())
+            .limit(limit)).all()
+        mates = []
+        for mate, display_name in rows:
+            payload = public_mate_payload(mate)
+            payload["display_name"] = display_name
+            mates.append(payload)
+        return {"mates": mates}
+
+
+@router.get("/leaderboard/players")
+def leaderboard_players(limit: int | None = None):
+    """One entry per account, ranked by its most beautiful published mate."""
+    if limit is not None:
+        limit = max(1, min(limit, 100))
+    with get_session() as session:
+        rows = session.execute(
+            select(ImportedMate, User.display_name)
+            .join(User, User.id == ImportedMate.user_id)
+            .where(ImportedMate.published.is_(True))
+            .order_by(ImportedMate.mbi_score.desc(), ImportedMate.id.asc())
+        ).all()
+        by_user: dict[int, dict] = {}
+        for mate, display_name in rows:
+            entry = by_user.setdefault(mate.user_id, {
+                "display_name": display_name, "mates": []})
+            entry["mates"].append(mate)
+        players = []
+        for entry in by_user.values():
+            mates = entry["mates"]  # already MBI-descending
+            top3 = mates[:3]
+            players.append({
+                "display_name": entry["display_name"],
+                "best_mbi": mates[0].mbi_score,
+                "top3_average": (sum(m.mbi_score for m in top3) / len(top3)
+                                 if top3 else None),
+                "published_count": len(mates),
+                "best_mate": public_mate_payload(mates[0]),
+            })
+        players.sort(key=lambda p: (-p["best_mbi"],
+                                    -(p["top3_average"] or 0),
+                                    p["display_name"].lower()))
+        return {"players": players[:limit] if limit is not None else players}

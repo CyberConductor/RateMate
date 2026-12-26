@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean, DateTime, Float, ForeignKey, Integer, String, Text,
-    UniqueConstraint, create_engine,
+    UniqueConstraint, create_engine, inspect, text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
@@ -131,6 +131,10 @@ class ImportedMate(Base):
     components_json: Mapped[str] = mapped_column(Text, default="{}")
     dimension_scores_json: Mapped[str] = mapped_column(Text, default="{}")
     scoring_version: Mapped[str] = mapped_column(String(40), default="")
+    # Opt-in: only published mates appear on the public leaderboards.
+    # Publishing requires a verified linked account (enforced in app/api.py).
+    published: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     user: Mapped[User] = relationship(back_populates="mates")
@@ -151,6 +155,26 @@ _engine = None
 _Session = None
 
 
+def _ensure_columns(engine):
+    """Lightweight migration for columns added after real users exist.
+
+    create_all only creates missing tables, never missing columns, so a
+    production Postgres (or an older SQLite file) would keep the old
+    imported_mates shape. Add new columns in place when absent; existing
+    rows get the default (unpublished), which is the safe opt-in state.
+    """
+    inspector = inspect(engine)
+    if "imported_mates" not in inspector.get_table_names():
+        return
+    columns = {c["name"] for c in inspector.get_columns("imported_mates")}
+    if "published" not in columns:
+        default = "0" if engine.dialect.name == "sqlite" else "false"
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE imported_mates "
+                f"ADD COLUMN published BOOLEAN NOT NULL DEFAULT {default}"))
+
+
 def get_engine():
     global _engine, _Session
     if _engine is None:
@@ -159,6 +183,7 @@ def get_engine():
         _engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
         _Session = sessionmaker(bind=_engine, expire_on_commit=False)
         Base.metadata.create_all(_engine)
+        _ensure_columns(_engine)
     return _engine
 
 
