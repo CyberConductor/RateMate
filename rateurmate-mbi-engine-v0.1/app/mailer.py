@@ -10,11 +10,14 @@ bodies and reset links are never logged here.
 import json
 import logging
 import os
+import re
 import smtplib
 import ssl
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
+
+from .external import user_agent
 
 logger = logging.getLogger("rateurmate.mailer")
 
@@ -61,16 +64,33 @@ def _send_resend(to: str, subject: str, text: str) -> bool:
         "subject": subject,
         "text": text,
     }).encode()
-    status, _body = http_post(
+    # An identifying User-Agent is required: without one, urllib sends
+    # "Python-urllib/x.y", which Cloudflare in front of Resend bans with
+    # 403 "error code: 1010" (verified in production, 2026-12-26).
+    status, body = http_post(
         "https://api.resend.com/emails",
         {"Authorization": f"Bearer {_env('RESEND_API_KEY')}",
-         "Content-Type": "application/json"},
+         "Content-Type": "application/json",
+         "User-Agent": user_agent()},
         payload,
     )
     if status >= 400:
-        logger.warning("Resend rejected an email with status %s", status)
+        logger.warning(
+            "Resend rejected an email with status %s: %s",
+            status, _log_snippet(body))
         return False
     return True
+
+
+def _log_snippet(body: str) -> str:
+    """Short, sanitized slice of a provider error body for the log.
+
+    Never includes our request, so no reset links; still redact anything
+    that looks like a credential in case a provider echoes one back.
+    """
+    text = re.sub(r"\s+", " ", body or "").strip()
+    text = re.sub(r"(?i)(bearer\s+|re_)[A-Za-z0-9._\-]+", r"\1[redacted]", text)
+    return text[:200] or "(empty response body)"
 
 
 def _send_smtp(to: str, subject: str, text: str) -> bool:
