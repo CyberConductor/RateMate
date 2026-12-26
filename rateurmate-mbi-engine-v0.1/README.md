@@ -120,3 +120,36 @@ The API is a standard FastAPI app. Options, in order of simplicity:
 
 The frontend reads the API base URL from `VITE_API_URL` at build time.
 See `frontend/.env.example`.
+
+## Accounts and Chess.com / Lichess import (version3)
+
+Real signup/login with a database, plus importing your own checkmate wins.
+
+- `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`,
+  `POST /api/auth/logout`, `DELETE /api/auth/me`
+- `GET /api/accounts`, `DELETE /api/accounts/{chesscom|lichess}`
+- Chess.com: `POST /api/accounts/chesscom` returns a one-time code to put in
+  the profile location field, `POST /api/accounts/chesscom/verify` checks it,
+  `POST /api/accounts/chesscom/import` imports checkmate wins from the last
+  three monthly archives (up to 1000 games scanned).
+- Lichess: `GET /api/accounts/lichess/start` returns an OAuth2 + PKCE
+  authorize URL (unregistered public client, no client secret, no scopes
+  requested), `GET /api/accounts/lichess/callback` completes the flow, and
+  `POST /api/accounts/lichess/import` imports checkmate wins from the last
+  300 games. Tokens are Fernet-encrypted at rest and revoked on disconnect.
+- `GET /api/me/mates` returns imported mates sorted by MBI, best first.
+  Re-importing never duplicates a game.
+- `GET/PUT /api/me/library` syncs browser studies and favorites to the account.
+
+Passwords are PBKDF2-HMAC-SHA256 hashed with per-user salts. Sessions are
+7-day HS256 JWTs signed with `AUTH_SECRET`, sent as Bearer tokens because
+the static frontend and API are on different origins.
+
+### Environment
+
+See `.env.example`. Production needs `DATABASE_URL` (Postgres on Render or
+Supabase; SQLite is the local default), a long random `AUTH_SECRET`, and
+`API_PUBLIC_URL` set to this API's public URL. The Lichess redirect URI is
+`{API_PUBLIC_URL}/api/accounts/lichess/callback` (override with
+`LICHESS_REDIRECT_URI`). Tables are created on startup; adopt Alembic
+before the first schema change after real users exist.

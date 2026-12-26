@@ -6,8 +6,43 @@ services:
     runtime: python
     rootDir: rateurmate-mbi-engine-v0.1
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    # --proxy-headers makes uvicorn read X-Forwarded-For from Render's
+    # proxy, so auth rate limiting buckets by real client IP instead of
+    # one shared proxy IP for every visitor.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
     healthCheckPath: /api/health
     envVars:
       - key: CORS_ORIGINS
         value: https://rateumate.com,https://www.rateumate.com
+      # Set these in the Render dashboard before enabling accounts:
+      # DATABASE_URL from a Render Postgres or Supabase project, and a
+      # long random AUTH_SECRET. API_PUBLIC_URL must be this service's
+      # public URL so the Lichess redirect URI matches.
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: API_PUBLIC_URL
+        sync: false
+      - key: FRONTEND_URL
+        value: https://rateumate.com
+      - key: LICHESS_CLIENT_ID
+        value: rateumate.com
+      - key: API_CONTACT_EMAIL
+        sync: false
+      # Password reset email: pick a provider (resend or smtp) and fill
+      # its credentials plus MAIL_FROM. Until then no reset email is sent.
+      - key: MAIL_PROVIDER
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
