@@ -6,9 +6,9 @@
   --font-editorial: 'Playfair Display', Georgia, serif;
   --color-ink: #211a17;
   --color-night: #1c1715;
-  --color-paper: #f1e7d0;
-  --color-parchment: #e4d6b8;
-  --color-ivory: #f8f1de;
+  --color-paper: #e9dcbc;
+  --color-parchment: #dcc79e;
+  --color-ivory: #efe3c6;
   --color-wine: #722639;
   --color-rose: #e0a0aa;
   --color-clay: #63564d;
@@ -36,7 +36,7 @@
   }
 
   body {
-    background: var(--color-paper);
+    background: var(--color-night);
     color: var(--color-ink);
     font-family: var(--font-sans);
     font-size: 16px;
