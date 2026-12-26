@@ -6,12 +6,12 @@
   --font-editorial: 'Playfair Display', Georgia, serif;
   --color-ink: #22201e;
   --color-night: #211d1c;
-  --color-paper: #f7f3eb;
-  --color-parchment: #eee8dd;
+  --color-paper: #efe5d0;
+  --color-parchment: #e3d5ba;
   --color-wine: #792c3e;
   --color-rose: #e3a1ab;
   --color-clay: #665c55;
-  --color-rule: #d7cec1;
+  --color-rule: #c9b995;
 }
 
 @layer base {
@@ -22,7 +22,10 @@
   }
 
   body {
-    background: var(--color-paper);
+    background:
+      radial-gradient(1100px 520px at 85% -120px, #7a2e3f14, transparent 60%),
+      radial-gradient(900px 480px at -160px 38%, #9d7e7026, transparent 55%),
+      var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
     font-size: 16px;

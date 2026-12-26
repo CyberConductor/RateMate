@@ -657,8 +657,10 @@ def import_games(provider: str, user: User = Depends(current_user)):
         account = get_account(session, user.id, provider)
         if account is None:
             raise HTTPException(404, "Link that account first.")
-        if provider == "chesscom" and not account.verified:
-            raise HTTPException(403, "Verify your Chess.com account before importing.")
+        # Chess.com import is allowed before profile-code verification so a
+        # slow Chess.com cache never blocks a new user. The account stays
+        # marked unverified; verification will be required later for
+        # publishing mates to leaderboards and competitions.
         try:
             counts = (import_chesscom(session, user, account) if provider == "chesscom"
                       else import_lichess(session, user, account))

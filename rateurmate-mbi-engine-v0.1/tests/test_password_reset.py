@@ -170,4 +170,24 @@ def test_resend_mailer_payload(monkeypatch):
     assert mailer.send_email("hero@example.com", "Subject", "Body") is True
     assert captured["url"] == "https://api.resend.com/emails"
     assert captured["headers"]["Authorization"] == "Bearer test-key"
+    # Without an identifying User-Agent, Cloudflare bans the default
+    # Python-urllib signature in front of Resend (403, error code 1010).
+    assert captured["headers"]["User-Agent"].startswith("RateUrMate/")
     assert b"hero@example.com" in captured["data"]
+
+
+def test_resend_failure_logs_sanitized_snippet(monkeypatch, caplog):
+    from app import mailer
+    monkeypatch.setenv("MAIL_PROVIDER", "resend")
+    monkeypatch.setenv("RESEND_API_KEY", "test-key")
+    monkeypatch.setenv("MAIL_FROM", "RateUrMate <hello@rateumate.com>")
+
+    def fake_post(url, headers, data):
+        return 403, "error code: 1010\nBearer re_secretvalue123"
+
+    monkeypatch.setattr(mailer, "http_post", fake_post)
+    with caplog.at_level("WARNING", logger="rateurmate.mailer"):
+        assert mailer.send_email("hero@example.com", "Subject", "Body") is False
+    assert "403" in caplog.text
+    assert "error code: 1010" in caplog.text
+    assert "re_secretvalue123" not in caplog.text
