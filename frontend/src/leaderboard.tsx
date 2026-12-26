@@ -24,6 +24,7 @@ type LeaderboardPlayer = {
   best_mbi: number;
   top3_average: number | null;
   published_count: number;
+  best_mate?: Omit<LeaderboardMate, 'display_name'> | null;
 };
 
 type Tab = 'accounts' | 'mates' | 'players' | 'studies' | 'favorites';
@@ -135,10 +136,19 @@ export default function Leaderboard({ apiBase, studies, favorites, onOpen, onJoi
   useEffect(() => { void load(); }, [load]);
 
   // Main view: one entry per account, ranked by that account's single most
-  // beautiful published mate. Derived client-side from the mates list,
-  // which already carries the mate details the players endpoint omits;
-  // published counts are merged in from the players endpoint when present.
+  // beautiful published mate, from the players endpoint's best_mate details.
+  // Falls back to deriving from the mates list if best_mate is absent.
   const byAccount = useMemo(() => {
+    const fromPlayers = players
+      .filter((player) => player.best_mate)
+      .map((player) => ({
+        mate: { ...player.best_mate!, display_name: player.display_name },
+        publishedCount: player.published_count,
+      }));
+    if (fromPlayers.length > 0) {
+      return fromPlayers.sort((a, b) => b.mate.mbi - a.mate.mbi
+        || a.mate.display_name.localeCompare(b.mate.display_name));
+    }
     const best = new Map<string, LeaderboardMate>();
     const counts = new Map<string, number>();
     for (const mate of mates ?? []) {
