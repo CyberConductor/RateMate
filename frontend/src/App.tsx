@@ -3,9 +3,11 @@ import type { FormEvent, ReactNode } from 'react';
 import { checkmate, dimensions, positions, scoreOf } from './chess';
 import { Board, Piece } from './board';
 import AnalyzerPage from './analyzer';
+import Leaderboard from './leaderboard';
+import { apiBase, apiCall } from './api';
+import { eraOf, exploreGames } from './exploreGames';
 import type { Position } from './chess';
 
-const files = 'abcdefgh';
 const frame = 'mx-auto w-full max-w-[1440px] px-6 sm:px-10 lg:px-14 xl:px-[72px]';
 const overline = 'text-sm font-bold uppercase tracking-[.17em]';
 const title = 'font-editorial text-[clamp(2.45rem,5vw,4.15rem)] leading-[1.08] tracking-[-.047em]';
@@ -126,35 +128,10 @@ type ImportedMate = {
   patterns: string[];
   mbi_score: number;
   dimension_scores: Record<string, number>;
+  published?: boolean;
+  verified?: boolean;
+  can_publish?: boolean;
 };
-
-function apiBase(): string {
-  return (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '')
-    || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '');
-}
-
-async function apiCall<T>(path: string, token: string | null, init: RequestInit = {}): Promise<T> {
-  const base = apiBase();
-  if (!base) throw new Error('Accounts are not connected yet. The MBI engine address is not configured for this site.');
-  let response: Response;
-  try {
-    response = await fetch(`${base}${path}`, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(init.headers ?? {}),
-      },
-    });
-  } catch {
-    throw new Error('Could not reach the RateUrMate server. It may be waking up, try again in a moment.');
-  }
-  const data = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(data?.detail || `Request failed (${response.status}).`);
-  }
-  return data as T;
-}
 
 function mateToPosition(mate: ImportedMate): Position {
   const scores = mate.dimension_scores ?? {};
@@ -176,6 +153,54 @@ function mateToPosition(mate: ImportedMate): Position {
     score: mate.mbi_score,
     note: mate.patterns.join(', '),
   };
+}
+
+
+// Actions for one imported mate: analyze the full game, publish or
+// unpublish it, and see why publishing is blocked when it is.
+function MateActions({ mate, busy, onTogglePublish, onBreakdown }: {
+  mate: ImportedMate;
+  busy: boolean;
+  onTogglePublish: (mate: ImportedMate) => void;
+  onBreakdown: (mate: ImportedMate) => void;
+}) {
+  const published = Boolean(mate.published);
+  const canPublish = mate.can_publish ?? true;
+  const blocked = !published && !canPublish;
+  return <div>
+    <div className="flex flex-wrap gap-2">
+      <a href={`/analyze?mate=${mate.id}`} className={primary}>
+        Analyze game <Icon name="arrow" className="size-4" />
+      </a>
+      <button
+        type="button"
+        aria-pressed={published}
+        disabled={busy || blocked}
+        onClick={() => onTogglePublish(mate)}
+        className={`${secondary} disabled:opacity-50`}
+      >
+        {busy ? 'Working...' : published ? 'Unpublish' : 'Publish to leaderboard'}
+      </button>
+      <button type="button" className={secondary} onClick={() => onBreakdown(mate)}>
+        See the breakdown
+      </button>
+      {mate.source_url && (
+        <a className={secondary} href={mate.source_url} target="_blank" rel="noreferrer">Original game</a>
+      )}
+    </div>
+    <p className="mt-2 text-sm leading-6 text-clay">
+      <span className={`mr-2 px-2 py-0.5 text-xs font-bold tracking-[.1em] uppercase ${published ? 'bg-wine text-paper' : 'border border-rule text-clay'}`}>
+        {published ? 'Published' : 'Private'}
+      </span>
+      {published
+        ? 'This mate is on the public leaderboard, ranked under your account.'
+        : blocked
+          ? mate.provider === 'chesscom'
+            ? 'Only you can see this mate. Verify your Chess.com account (profile code above) to publish it.'
+            : 'Only you can see this mate. Verify the linked account to publish it.'
+          : 'Only you can see this mate. Publish it to enter the leaderboard under your account.'}
+    </p>
+  </div>;
 }
 
 export default function App() {
@@ -229,7 +254,11 @@ export default function App() {
   });
   const [filter, setFilter] = useState('All patterns');
   const [query, setQuery] = useState('');
-  const [ranking, setRanking] = useState<'curated' | 'session' | 'favorites'>('curated');
+  const [publishBusy, setPublishBusy] = useState<number | null>(null);
+  const [gameQuery, setGameQuery] = useState('');
+  const [gamePattern, setGamePattern] = useState('All patterns');
+  const [gameEra, setGameEra] = useState('All eras');
+  const [gameScore, setGameScore] = useState('All scores');
   const [pairIndex, setPairIndex] = useState(0);
   const [votes, setVotes] = useState<Record<string, number>>(() => {
     try { return JSON.parse(localStorage.getItem('rateurmate-votes') ?? '{}'); }
@@ -277,9 +306,16 @@ export default function App() {
     .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title)
       : sort === 'score-asc' ? scoreOf(a) - scoreOf(b)
       : scoreOf(b) - scoreOf(a));
-  const favoritePositions = allPositions.filter((position) => liked.includes(position.id));
-  const ranked = [...(ranking === 'curated' ? positions : ranking === 'session' ? saved : favoritePositions)]
-    .sort((a, b) => scoreOf(b) - scoreOf(a) || a.title.localeCompare(b.title));
+  const gamePatterns = ['All patterns', ...new Set(exploreGames.map((game) => game.pattern))];
+  const filteredGames = exploreGames.filter((game) =>
+    (gamePattern === 'All patterns' || game.pattern === gamePattern)
+    && (gameEra === 'All eras' || eraOf(game.year) === gameEra)
+    && (gameScore === 'All scores'
+      || (gameScore === '80 and above' && game.mbi >= 80)
+      || (gameScore === '70 to 79' && game.mbi >= 70 && game.mbi < 80)
+      || (gameScore === 'Below 70' && game.mbi < 70))
+    && [game.title, game.white, game.black, game.pattern, game.site, String(game.year)]
+      .join(' ').toLowerCase().includes(gameQuery.trim().toLowerCase()));
   const pairA = positions[pairIndex % positions.length];
   const pairB = positions[(pairIndex * 7 + 13) % positions.length === pairIndex % positions.length
     ? (pairIndex + 1) % positions.length
@@ -591,6 +627,35 @@ export default function App() {
     return `Imported ${result.imported} new mates (${result.duplicates} already known) from ${result.scanned} scanned games. Your most beautiful mate scores ${Math.round(result.best_mate.mbi_score)} MBI.`;
   }
 
+  async function togglePublish(mate: ImportedMate) {
+    if (!authToken) return;
+    const nextPublished = !mate.published;
+    setPublishBusy(mate.id);
+    setAccountNote('');
+    try {
+      const result = await apiCall<{ mate: Partial<ImportedMate> & { published?: boolean } }>(
+        `/api/mates/${mate.id}/publish`, authToken, {
+          method: 'POST',
+          body: JSON.stringify({ published: nextPublished }),
+        });
+      setImportedMates((current) => current.map((entry) => entry.id === mate.id
+        ? {
+          ...entry,
+          published: result.mate?.published ?? nextPublished,
+          verified: result.mate?.verified ?? entry.verified,
+          can_publish: result.mate?.can_publish ?? entry.can_publish,
+        }
+        : entry));
+      setAccountNote(nextPublished
+        ? 'Published. Your mate now ranks on the leaderboard under your account.'
+        : 'Unpublished. The mate is private again and off the leaderboard.');
+    } catch (error) {
+      setAccountNote(error instanceof Error ? error.message : 'Publishing failed.');
+    } finally {
+      setPublishBusy(null);
+    }
+  }
+
   async function connectLichess() {
     if (!authToken) return;
     setAccountBusy('lichess-connect');
@@ -640,7 +705,7 @@ export default function App() {
 
       <main>
         {isAnalyzerPage ? <div className="bg-paper text-ink"><AnalyzerPage apiBase={apiBase()} /></div> : <>
-        <section aria-labelledby="hero-title" className={`${frame} grid items-center gap-12 pt-14 pb-12 md:pt-17 md:pb-16 lg:grid-cols-[minmax(0,1fr)_minmax(325px,39%)] lg:gap-8 lg:pt-[66px] lg:pb-[64px] xl:gap-12`}>
+        <section aria-labelledby="hero-title" className={`${frame} animate-rise grid items-center gap-12 pt-14 pb-12 md:pt-17 md:pb-16 lg:grid-cols-[minmax(0,1fr)_minmax(325px,39%)] lg:gap-8 lg:pt-[66px] lg:pb-[64px] xl:gap-12`}>
           <div className="min-w-0">
             <div className={`${overline} flex items-center gap-3 text-rose`}><Icon name="diamond" className="size-3.5 shrink-0" /> THE ART OF CHECKMATE</div>
             <h1 id="hero-title" className="mt-5 font-editorial text-[clamp(2.8rem,6vw,5.2rem)] leading-[1.055] tracking-[-.055em] lg:text-[clamp(3.69rem,5.3vw,5.2rem)]">
@@ -726,7 +791,41 @@ export default function App() {
         <section id="explore" className="bg-paper text-ink" aria-labelledby="library-title">
           <div className={`${frame} py-15 sm:py-20`}>
             <SectionLabel>The archive</SectionLabel>
-            <h2 id="library-title" className={`${title} mt-4`}>The checkmate <em className="font-normal text-wine">library.</em></h2>
+            <h2 id="library-title" className={`${title} mt-4`}>Beautiful <em className="font-normal text-wine">games.</em></h2>
+            <div className="mt-6 flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+              <p className="max-w-md leading-7 text-clay">Legendary checkmate games in full, from Legal in 1750 to Fischer in 1956. Open one to replay every move, branch into your own variation, and play the mating finish yourself.</p>
+              <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+                <label className="flex min-h-11 flex-auto items-center gap-2 border border-[#a69a8d] px-3 text-sm sm:flex-none"><Icon name="search" className="size-4 shrink-0" /><span className="sr-only">Search beautiful games</span><input type="search" value={gameQuery} onChange={(event) => setGameQuery(event.target.value)} placeholder="Player, title, place" className="min-w-0 w-full bg-transparent sm:w-40" /></label>
+                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by pattern</span><select className="w-full bg-paper" value={gamePattern} onChange={(event) => setGamePattern(event.target.value)}>{gamePatterns.map((pattern) => <option key={pattern}>{pattern}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by era</span><select className="w-full bg-paper" value={gameEra} onChange={(event) => setGameEra(event.target.value)}>{['All eras', 'Before 1900', '1900 to 1949', '1950 and later'].map((era) => <option key={era}>{era}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by score</span><select className="w-full bg-paper" value={gameScore} onChange={(event) => setGameScore(event.target.value)}>{['All scores', '80 and above', '70 to 79', 'Below 70'].map((range) => <option key={range}>{range}</option>)}</select></label>
+              </div>
+            </div>
+            <p role="status" className="mt-4 text-sm text-clay">{filteredGames.length} {filteredGames.length === 1 ? 'game' : 'games'}</p>
+            {filteredGames.length === 0 ? <p className="py-8">No games match. Try a different player, pattern or era.</p> : (
+              <ul className="mt-2 grid gap-x-10 gap-y-8 md:grid-cols-2">
+                {filteredGames.map((game) => <li key={game.slug}>
+                  <a href={`/analyze?explore=${game.slug}`} className="group grid grid-cols-[minmax(0,150px)_1fr] gap-4 border-b border-rule pb-6 sm:grid-cols-[minmax(0,190px)_1fr] sm:gap-5" aria-label={`Replay ${game.title}, ${game.white} vs ${game.black}, ${game.year}`}>
+                    <span className="relative block self-start bg-[#342927] p-2">
+                      <Board fen={game.finalFen} label={`${game.title} final position`} />
+                      <span className="absolute top-3.5 left-3.5 bg-night px-2 py-0.5 text-[11px] font-bold tracking-[.1em] text-paper uppercase">{game.pattern}</span>
+                    </span>
+                    <span className="min-w-0">
+                      <span className="flex items-start justify-between gap-3">
+                        <span className="font-editorial text-[26px] leading-tight tracking-[-.03em] group-hover:text-wine">{game.title}</span>
+                        <span className="inline-flex shrink-0 items-baseline gap-1.5 text-wine"><span className="font-editorial text-3xl leading-none">{game.mbi}</span><span className="text-xs font-bold tracking-[.12em]">MBI</span></span>
+                      </span>
+                      <span className="mt-1 block text-sm font-bold">{game.white} vs {game.black}</span>
+                      <span className="mt-0.5 block text-sm text-clay">{game.site}, {game.year} · {game.matingMove}</span>
+                      <span className="mt-2 line-clamp-3 block text-sm leading-6 text-clay">{game.note}</span>
+                      <span className="mt-3 inline-flex items-center gap-2 text-sm font-bold text-wine">Replay the game <Icon name="arrow" className="size-4 transition-transform group-hover:translate-x-1" /></span>
+                    </span>
+                  </a>
+                </li>)}
+              </ul>
+            )}
+
+            <h3 className="mt-16 font-editorial text-[clamp(2rem,4vw,3.2rem)] leading-[1.08] tracking-[-.04em]">The checkmate <em className="font-normal text-wine">library.</em></h3>
             <div className="mt-6 flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
               <p className="max-w-md leading-7 text-clay">Browse 51 verified finishes, from legendary games to plain mates, every score computed by the MBI engine. Open a position to see what makes it work.</p>
               <div className="flex w-full flex-wrap gap-2 sm:w-auto">
@@ -748,21 +847,21 @@ export default function App() {
         </section>
 
         <section id="community" className="border-y border-rule bg-parchment text-ink" aria-labelledby="community-title">
-          <div className={`${frame} grid gap-10 py-15 sm:py-20 lg:grid-cols-[.9fr_1.1fr] lg:gap-18`}>
+          <div className={`${frame} py-15 sm:py-20`}>
             <div>
               <SectionLabel>The community</SectionLabel>
               <h2 id="community-title" className={`${title} mt-4`}>Good mates deserve<br className="hidden xl:block" /> <em className="font-normal text-wine">good company.</em></h2>
-              <p className="mt-5 max-w-[390px] leading-7 text-clay">Guess today's MBI, vote on which mate is more beautiful, or create an account to connect Chess.com or Lichess and import your own checkmates. Without an account, votes, favorites, studies and guesses stay in this browser.</p>
+              <p className="mt-5 max-w-[560px] leading-7 text-clay">Guess today's MBI, vote on which mate is more beautiful, or create an account to connect Chess.com or Lichess and import your own checkmates. Without an account, votes, favorites, studies and guesses stay in this browser.</p>
               <div className="mt-6 flex flex-wrap gap-3"><a href="#explore" className={primary}>Find a favorite <Icon name="arrow" className="size-4" /></a><span className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-wine"><Icon name="heart" /> {liked.length} {liked.length === 1 ? 'favorite' : 'favorites'} saved locally</span></div>
             </div>
-            <div id="leaderboard" className="min-w-0 scroll-mt-6 border-t-2 border-wine bg-[#f6efe0] p-4 shadow-[0_10px_28px_#4a34201f] sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-editorial text-3xl">Leaderboard</h3><Icon name="spark" className="size-5 text-wine" /></div>
-              <div className="mt-3 flex flex-wrap gap-1 border-b border-rule" role="group" aria-label="Leaderboard scope">
-                {([['curated', 'Top mates'], ['session', 'My studies'], ['favorites', 'Favorites']] as const).map(([scope, label]) => <button type="button" key={scope} aria-pressed={ranking === scope} onClick={() => setRanking(scope)} className={`${control} px-2 sm:px-3 ${ranking === scope ? 'border-b-2 border-wine text-wine' : 'text-clay hover:text-wine'}`}>{label}</button>)}
-              </div>
-              {ranked.length === 0 ? <p className="py-5 text-sm leading-6 text-clay">{ranking === 'favorites' ? <>No favorites yet. <a href="#explore" className="font-bold text-wine underline underline-offset-4">Browse the library</a> and favorite a mate to pin it here.</> : <>No studies yet. <a href="/analyze" className="font-bold text-wine underline underline-offset-4">Analyze and save a mate</a> to add it here.</>}</p> : <ol className="mt-1">
-                {ranked.map((position, i) => <li key={position.id}><button type="button" onClick={() => setSelected(position)} className="group grid min-h-[51px] w-full grid-cols-[25px_minmax(0,1fr)_auto] items-center gap-2 border-b border-rule py-2.5 text-left sm:gap-3"><span className="text-sm tabular-nums text-clay">{String(i + 1).padStart(2, '0')}</span><span className="text-sm font-bold group-hover:text-wine">{position.title}</span><span className="text-sm font-bold whitespace-nowrap text-wine">{scoreOf(position)} MBI</span></button></li>)}
-              </ol>}
+            <div id="leaderboard" className="mt-12 scroll-mt-6">
+              <Leaderboard
+                apiBase={apiBase()}
+                studies={saved}
+                favorites={allPositions.filter((position) => liked.includes(position.id))}
+                onOpen={setSelected}
+                onJoin={() => openAccount(name ? 'profile' : 'signup')}
+              />
             </div>
           </div>
           <div className={`${frame} pb-15 sm:pb-20`}>
@@ -914,26 +1013,43 @@ export default function App() {
 
         {importedMates.length > 0 && <section aria-labelledby="my-mates-title" className="mt-6 border-t-2 border-wine pt-4">
           <h3 id="my-mates-title" className="font-editorial text-2xl">My most beautiful mates</h3>
-          <div className="mt-3 grid gap-5 sm:grid-cols-[minmax(0,240px)_1fr] sm:items-center">
+          <p className="mt-2 text-sm leading-6 text-clay">
+            Imported mates are <strong className="text-ink">private by default</strong>: only you
+            can see them. Analyze the full game move by move, and publish a mate when you want
+            it to rank on the leaderboard under your account.
+          </p>
+          <div className="mt-4 grid gap-5 sm:grid-cols-[minmax(0,240px)_1fr] sm:items-start">
             <div className="bg-[#342927] p-2"><Board fen={importedMates[0].final_fen} label={`Your most beautiful mate, ${importedMates[0].mating_move} against ${importedMates[0].opponent}`} /></div>
             <div>
               <p className="text-sm font-bold uppercase tracking-[.14em] text-wine">Your best mate</p>
               <p className="mt-1 font-editorial text-5xl text-wine">{Math.round(importedMates[0].mbi_score)} <span className="text-lg">MBI</span></p>
               <p className="mt-2 text-sm leading-6 text-clay">{importedMates[0].mating_move} vs {importedMates[0].opponent} · {importedMates[0].provider === 'lichess' ? 'Lichess' : 'Chess.com'} {importedMates[0].time_class}{importedMates[0].patterns.length ? ` · ${importedMates[0].patterns.join(', ')}` : ''}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" className={secondary} onClick={() => { setSelected(mateToPosition(importedMates[0])); setModal(null); }}>See the breakdown</button>
-                <button type="button" className={secondary} onClick={() => sharePosition(mateToPosition(importedMates[0]))}>Share</button>
-                {importedMates[0].source_url && <a className={secondary} href={importedMates[0].source_url} target="_blank" rel="noreferrer">Original game</a>}
+              <div className="mt-3">
+                <MateActions
+                  mate={importedMates[0]}
+                  busy={publishBusy === importedMates[0].id}
+                  onTogglePublish={(mate) => void togglePublish(mate)}
+                  onBreakdown={(mate) => { setSelected(mateToPosition(mate)); setModal(null); }}
+                />
               </div>
+              <button type="button" className={`${secondary} mt-2`} onClick={() => sharePosition(mateToPosition(importedMates[0]))}>Share</button>
             </div>
           </div>
-          <ol className="mt-4">
-            {importedMates.slice(0, 10).map((mate, index) => <li key={`${mate.provider}-${mate.id}`}>
-              <button type="button" onClick={() => { setSelected(mateToPosition(mate)); setModal(null); }} className="group grid min-h-[51px] w-full grid-cols-[25px_minmax(0,1fr)_auto] items-center gap-2 border-b border-rule py-2.5 text-left">
+          <ol className="mt-5">
+            {importedMates.slice(0, 10).map((mate, index) => <li key={`${mate.provider}-${mate.id}`} className="border-b border-rule py-4">
+              <div className="grid grid-cols-[25px_minmax(0,1fr)_auto] items-baseline gap-2">
                 <span className="text-sm tabular-nums text-clay">{String(index + 1).padStart(2, '0')}</span>
-                <span className="text-sm font-bold group-hover:text-wine">{mate.mating_move} vs {mate.opponent} <span className="font-normal text-clay">· {mate.provider === 'lichess' ? 'Lichess' : 'Chess.com'}{mate.player_rating ? ` · rated ${mate.player_rating}` : ''}</span></span>
+                <span className="text-sm font-bold">{mate.mating_move} vs {mate.opponent} <span className="font-normal text-clay">· {mate.provider === 'lichess' ? 'Lichess' : 'Chess.com'}{mate.player_rating ? ` · rated ${mate.player_rating}` : ''}{mate.patterns.length ? ` · ${mate.patterns.join(', ')}` : ''}</span></span>
                 <span className="text-sm font-bold whitespace-nowrap text-wine">{Math.round(mate.mbi_score)} MBI</span>
-              </button>
+              </div>
+              <div className="mt-3 pl-[33px]">
+                <MateActions
+                  mate={mate}
+                  busy={publishBusy === mate.id}
+                  onTogglePublish={(entry) => void togglePublish(entry)}
+                  onBreakdown={(entry) => { setSelected(mateToPosition(entry)); setModal(null); }}
+                />
+              </div>
             </li>)}
           </ol>
         </section>}

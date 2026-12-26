@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Chess } from 'chess.js';
 import type { Square } from 'chess.js';
-import { checkmate, dimensions, scoreOf } from './chess';
+import { checkmate, dimensions, positions, scoreOf } from './chess';
 import type { Position } from './chess';
-import { Piece } from './board';
+import { InteractiveBoard, Piece } from './board';
+import type { LegalTarget } from './board';
 import { analyzeWithStockfish } from './stockfish';
 import type { EngineResult } from './stockfish';
+import { exploreGames } from './exploreGames';
+import { apiCall, authToken, componentsToRatings, formatPlayedAt } from './api';
 
 const files = 'abcdefgh';
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -73,6 +76,87 @@ function legalityError(fen: string): string | null {
   return null;
 }
 
+type GameInfo = {
+  title: string;
+  white: string;
+  black: string;
+  whiteRating?: number | null;
+  blackRating?: number | null;
+  event?: string;
+  date?: string;
+  sourceLabel?: string;
+  sourceUrl?: string;
+  mbi?: number;
+  patterns?: string[];
+  note?: string;
+  provenance?: string;
+  published?: boolean;
+  headers: Record<string, string>;
+};
+
+type ParsedGame = {
+  baseFen: string;
+  ucis: string[];
+  sans: string[];
+  headers: Record<string, string>;
+  finalFen: string;
+  isCheckmate: boolean;
+};
+
+// Parse a PGN with chess.js, keeping the main line only. Throws on an
+// illegal or unreadable score.
+function parsePgn(pgn: string): ParsedGame {
+  const loaded = new Chess();
+  loaded.loadPgn(pgn);
+  const history = loaded.history({ verbose: true });
+  const headers = loaded.header() as Record<string, string>;
+  return {
+    baseFen: headers.FEN || START_FEN,
+    ucis: history.map((m) => `${m.from}${m.to}${m.promotion ?? ''}`),
+    sans: history.map((m) => m.san),
+    headers,
+    finalFen: loaded.fen(),
+    isCheckmate: loaded.isCheckmate(),
+  };
+}
+
+function sansOf(baseFen: string, ucis: string[]): string[] {
+  try {
+    const replay = new Chess(baseFen);
+    return ucis.map((uci) =>
+      replay.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] ?? 'q' }).san);
+  } catch {
+    return [];
+  }
+}
+
+function movetext(baseFen: string, sans: string[]): string {
+  const startMove = Number(baseFen.split(/\s+/)[5] ?? 1);
+  const blackFirst = baseFen.split(/\s+/)[1] === 'b';
+  let text = '';
+  sans.forEach((san, i) => {
+    const moveNo = startMove + Math.floor((i + (blackFirst ? 1 : 0)) / 2);
+    if (i === 0 && blackFirst) text += `${moveNo}... ${san} `;
+    else if ((i + (blackFirst ? 1 : 0)) % 2 === 0) text += `${moveNo}. ${san} `;
+    else text += `${san} `;
+  });
+  return text.trim();
+}
+
+function buildPgn(headers: Record<string, string>, baseFen: string, sans: string[]): string {
+  const merged: Record<string, string> = { ...headers };
+  if (baseFen !== START_FEN && !merged.FEN) {
+    merged.FEN = baseFen;
+    merged.SetUp = '1';
+  }
+  const headerText = Object.entries(merged)
+    .filter(([, value]) => value)
+    .map(([key, value]) => `[${key} "${String(value).replace(/"/g, "'")}"]`)
+    .join('\n');
+  const result = merged.Result && merged.Result !== '*' ? ` ${merged.Result}` : '';
+  return `${headerText ? `${headerText}\n\n` : ''}${movetext(baseFen, sans)}${result}`.trim();
+}
+
 type EngineInsight = {
   status: 'idle' | 'loading' | 'done' | 'error';
   note: string;
@@ -81,25 +165,52 @@ type EngineInsight = {
   sacrificeNote: string;
 };
 
+type MateDetail = {
+  mate: {
+    id: number;
+    source: string;
+    source_url: string;
+    player_color: string;
+    opponent: string;
+    player_rating: number | null;
+    opponent_rating: number | null;
+    time_control: string;
+    played_at: string | null;
+    mating_move: string;
+    final_fen: string;
+    mbi: number;
+    components: Record<string, number> | number[] | null;
+    patterns: string[];
+    pgn: string;
+    headers: Record<string, string> | null;
+    published: boolean;
+    verified: boolean;
+    can_publish: boolean;
+  };
+};
+
 export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const [mode, setMode] = useState<'play' | 'setup'>('play');
-  const [fen, setFen] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('fen') || START_FEN;
-  });
-  const [moves, setMoves] = useState<string[]>(() => {
-    const params = new URLSearchParams(window.location.search);
-    return (params.get('moves') ?? '').split(',').filter(Boolean);
-  });
-  const [cursor, setCursor] = useState<number>(() => {
-    const params = new URLSearchParams(window.location.search);
-    return (params.get('moves') ?? '').split(',').filter(Boolean).length;
-  });
-  const [baseFen, setBaseFen] = useState(fen);
+  const initialFen = params.get('fen') || START_FEN;
+  const initialMoves = (params.get('moves') ?? '').split(',').filter(Boolean);
+  const [fen, setFen] = useState(initialFen);
+  const [baseFen, setBaseFen] = useState(initialFen);
+  // `moves` is the line currently on the board; `mainMoves` is the game
+  // itself. Playing a different move mid-game branches into one analysis
+  // variation (branchPly = ply where it diverged) and keeps the main line
+  // intact for "Return to game".
+  const [moves, setMoves] = useState<string[]>(initialMoves);
+  const [mainMoves, setMainMoves] = useState<string[]>(initialMoves);
+  const [branchPly, setBranchPly] = useState<number | null>(null);
+  const [cursor, setCursor] = useState(initialMoves.length);
+  const [gameInfo, setGameInfo] = useState<GameInfo | null>(null);
+  const [replayLoading, setReplayLoading] = useState(
+    Boolean(params.get('mate') || params.get('explore')));
   const [flip, setFlip] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [brush, setBrush] = useState<string>('Q');
-  const [setupSquares, setSetupSquares] = useState<string[]>(() => squaresOf(fen));
+  const [setupSquares, setSetupSquares] = useState<string[]>(() => squaresOf(initialFen));
   const [setupTurn, setSetupTurn] = useState<'w' | 'b'>('w');
   const [setupCastling, setSetupCastling] = useState('KQkq');
   const [fenInput, setFenInput] = useState('');
@@ -111,7 +222,9 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
   const [engine, setEngine] = useState<EngineInsight>({
     status: 'idle', note: '', result: null, onlyMoves: null, sacrificeNote: '',
   });
-  const dragFrom = useRef<string | null>(null);
+
+  const inVariation = branchPly !== null;
+  const minCursor = branchPly ?? 0;
 
   const game = useMemo(() => {
     try {
@@ -130,8 +243,16 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
     : (game?.fen() ?? fen);
   const squares = squaresOf(currentFen);
   const legalTargets = useMemo(() => {
-    if (mode !== 'play' || !selected || !game) return new Set<string>();
-    return new Set(game.moves({ square: selected as Square, verbose: true }).map((m) => m.to));
+    const targets = new Map<string, LegalTarget>();
+    if (mode !== 'play' || !selected || !game) return targets;
+    for (const move of game.moves({ square: selected as Square, verbose: true })) {
+      const existing = targets.get(move.to);
+      targets.set(move.to, {
+        capture: Boolean(move.captured) || move.flags.includes('e') || (existing?.capture ?? false),
+        promotion: move.flags.includes('p') || (existing?.promotion ?? false),
+      });
+    }
+    return targets;
   }, [mode, selected, game]);
   const lastMove = cursor > 0 ? moves[cursor - 1] : null;
   const status = game
@@ -141,14 +262,41 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
           : `${game.turn() === 'w' ? 'White' : 'Black'} to move${game.inCheck() ? ', in check' : ''}.`
     : 'Position could not be loaded.';
 
+  const mainSans = useMemo(() => sansOf(baseFen, mainMoves), [baseFen, mainMoves]);
+  const variationSans = useMemo(
+    () => (inVariation ? sansOf(baseFen, moves).slice(branchPly) : []),
+    [baseFen, moves, branchPly, inVariation]);
+  const matePly = useMemo(() => {
+    if (!mainMoves.length) return -1;
+    try {
+      const replay = new Chess(baseFen);
+      for (const uci of mainMoves) {
+        replay.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] ?? 'q' });
+      }
+      return replay.isCheckmate() ? mainMoves.length - 1 : -1;
+    } catch {
+      return -1;
+    }
+  }, [baseFen, mainMoves]);
+
   useEffect(() => { setFen(currentFen); }, [currentFen]);
 
-  function loadPosition(nextFen: string, nextMoves: string[] = []) {
+  function loadPosition(
+    nextFen: string,
+    nextMoves: string[] = [],
+    info: GameInfo | null = null,
+    startCursor?: number,
+    orientFlip?: boolean,
+  ) {
     const error = legalityError(nextFen);
     if (error) { setNote(error); return false; }
     setBaseFen(nextFen);
     setMoves(nextMoves);
-    setCursor(nextMoves.length);
+    setMainMoves(nextMoves);
+    setBranchPly(null);
+    setCursor(startCursor ?? nextMoves.length);
+    setGameInfo(info);
+    if (orientFlip !== undefined) setFlip(orientFlip);
     setSelected(null);
     setAnalysis(null);
     setAnalysisNote('');
@@ -157,39 +305,219 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
     return true;
   }
 
-  function playMove(from: string, to: string) {
+  // Load a full game for replay: main line preserved, board oriented to
+  // the mating side, cursor one move before mate so the finish is played
+  // by stepping forward.
+  function loadGame(pgn: string, info: GameInfo, orientFlip: boolean, preset?: Position) {
+    const parsed = parsePgn(pgn);
+    const startCursor = parsed.isCheckmate && parsed.ucis.length
+      ? parsed.ucis.length - 1 : parsed.ucis.length;
+    const ok = loadPosition(parsed.baseFen, parsed.ucis,
+      { ...info, headers: { ...parsed.headers, ...info.headers } },
+      startCursor, orientFlip);
+    if (ok && preset) {
+      setAnalysis(preset);
+      setAnalysisNote(`MBI ${scoreOf(preset)} / 100. Step forward to play the mating move.`);
+    }
+    return ok;
+  }
+
+  // Replay deep links: ?mate=<id> (your imported game, needs login) and
+  // ?explore=<slug> (curated beautiful game, public).
+  useEffect(() => {
+    const exploreSlug = params.get('explore');
+    const mateId = params.get('mate');
+    if (exploreSlug) {
+      const entry = exploreGames.find((gameEntry) => gameEntry.slug === exploreSlug);
+      if (!entry) {
+        setNote('That game is not in the Beautiful games collection.');
+        setReplayLoading(false);
+        return;
+      }
+      try {
+        const libraryEntry = positions.find((position) => position.id === entry.libraryId);
+        const preset: Position | undefined = libraryEntry ? {
+          ...libraryEntry,
+          title: entry.title,
+          credit: `${entry.white} vs ${entry.black} · ${entry.site}, ${entry.year}`,
+          score: entry.mbi,
+        } : undefined;
+        loadGame(entry.pgn, {
+          title: entry.title,
+          white: entry.white,
+          black: entry.black,
+          event: entry.event,
+          date: String(entry.year),
+          sourceLabel: `${entry.site}, ${entry.year}`,
+          mbi: entry.mbi,
+          patterns: [entry.pattern],
+          note: entry.note,
+          provenance: entry.provenance,
+          headers: {},
+        }, entry.result === '0-1', preset);
+      } catch {
+        setNote('That game score could not be read.');
+      }
+      setReplayLoading(false);
+      return;
+    }
+    if (!mateId) return;
+    const token = authToken();
+    if (!token) {
+      setNote('Log in to analyze your imported game. Your mates are private to your account.');
+      setReplayLoading(false);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { mate } = await apiCall<MateDetail>(`/api/mates/${mateId}`, token);
+        if (cancelled) return;
+        const playerIsBlack = mate.player_color === 'black' || mate.player_color === 'b';
+        const headers = mate.headers ?? {};
+        const white = headers.White || (playerIsBlack ? mate.opponent : 'You');
+        const black = headers.Black || (playerIsBlack ? 'You' : mate.opponent);
+        const preset: Position = {
+          id: `mate-${mate.id}`,
+          title: `Your mate vs ${mate.opponent || 'unknown'}`,
+          credit: mate.source === 'lichess' ? 'Lichess' : 'Chess.com',
+          move: mate.mating_move,
+          pattern: mate.patterns?.[0] ?? 'Checkmate',
+          fen: mate.final_fen,
+          marks: [],
+          ratings: componentsToRatings(mate.components, mate.mbi),
+          score: mate.mbi,
+          note: (mate.patterns ?? []).join(', '),
+        };
+        if (mate.pgn) {
+          loadGame(mate.pgn, {
+            title: `Your game vs ${mate.opponent || 'unknown'}`,
+            white,
+            black,
+            whiteRating: playerIsBlack ? mate.opponent_rating : mate.player_rating,
+            blackRating: playerIsBlack ? mate.player_rating : mate.opponent_rating,
+            event: headers.Event || (mate.time_control ? `${mate.time_control} game` : undefined),
+            date: formatPlayedAt(mate.played_at) || headers.Date,
+            sourceLabel: mate.source === 'lichess' ? 'Lichess' : 'Chess.com',
+            sourceUrl: mate.source_url || undefined,
+            mbi: mate.mbi,
+            patterns: mate.patterns,
+            published: mate.published,
+            headers,
+          }, playerIsBlack, preset);
+        } else {
+          // No stored PGN: show the final position honestly instead of a
+          // replay we cannot reconstruct.
+          loadPosition(mate.final_fen, [], {
+            title: `Your mate vs ${mate.opponent || 'unknown'}`,
+            white, black,
+            sourceLabel: mate.source === 'lichess' ? 'Lichess' : 'Chess.com',
+            sourceUrl: mate.source_url || undefined,
+            mbi: mate.mbi,
+            patterns: mate.patterns,
+            published: mate.published,
+            headers,
+          }, 0, playerIsBlack);
+          setAnalysis(preset);
+          setNote('The full game score is not stored for this mate yet, so here is the final position.');
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setNote(error instanceof Error ? error.message : 'That game could not be loaded.');
+        }
+      } finally {
+        if (!cancelled) setReplayLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function playMove(from: string, to: string, promotion = 'q') {
     if (!game) return;
     const trial = new Chess(game.fen());
     let move;
     try {
-      move = trial.move({ from, to, promotion: 'q' });
+      move = trial.move({ from, to, promotion });
     } catch {
       setNote('That move is not legal in this position.');
       return;
     }
     const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
-    const next = [...moves.slice(0, cursor), uci];
-    setMoves(next);
-    setCursor(next.length);
     setSelected(null);
+    if (cursor < moves.length && moves[cursor] === uci) {
+      // Replaying the line already on the board: just step forward.
+      setCursor(cursor + 1);
+      setNote('');
+      return;
+    }
+    if (inVariation) {
+      // One active variation: a different move replaces its tail.
+      const next = [...moves.slice(0, cursor), uci];
+      setMoves(next);
+      setCursor(next.length);
+    } else if (cursor < moves.length) {
+      // Branch off the main line; the game itself stays untouched.
+      setBranchPly(cursor);
+      const next = [...moves.slice(0, cursor), uci];
+      setMoves(next);
+      setCursor(next.length);
+      setNote('Analysis variation. The game line is preserved; return to it any time.');
+      return;
+    } else {
+      const next = [...moves, uci];
+      setMoves(next);
+      setMainMoves(next);
+      setCursor(next.length);
+    }
     setNote(trial.isCheckmate() ? 'Checkmate on the board. Rate it below.' : '');
   }
 
-  function onSquare(square: string) {
-    if (mode === 'setup') {
-      const index = (8 - Number(square[1])) * 8 + files.indexOf(square[0]);
-      setSetupSquares((current) => {
-        const next = [...current];
-        next[index] = brush === 'erase' ? '' : (next[index] === brush ? '' : brush);
-        return next;
-      });
-      return;
-    }
-    if (!game) return;
-    const piece = game.get(square as Square);
-    if (selected && legalTargets.has(square)) { playMove(selected, square); return; }
-    if (piece && piece.color === game.turn()) { setSelected(square); return; }
+  function returnToGame() {
+    if (!inVariation) return;
+    setMoves(mainMoves);
+    setCursor(branchPly);
+    setBranchPly(null);
     setSelected(null);
+    setNote('Back to the game line.');
+  }
+
+  function jumpToMain(ply: number) {
+    if (inVariation) {
+      setMoves(mainMoves);
+      setBranchPly(null);
+    }
+    setCursor(Math.max(0, Math.min(mainMoves.length, ply)));
+    setSelected(null);
+  }
+
+  function goTo(ply: number) {
+    setCursor(Math.max(minCursor, Math.min(moves.length, ply)));
+    setSelected(null);
+  }
+
+  // Keyboard navigation, unless the user is typing in a field.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+        || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); goTo(cursor - 1); }
+      else if (event.key === 'ArrowRight') { event.preventDefault(); goTo(cursor + 1); }
+      else if (event.key === 'Home') { event.preventDefault(); goTo(minCursor); }
+      else if (event.key === 'End') { event.preventDefault(); goTo(moves.length); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  function onSetupSquare(square: string) {
+    const index = (8 - Number(square[1])) * 8 + files.indexOf(square[0]);
+    setSetupSquares((current) => {
+      const next = [...current];
+      next[index] = brush === 'erase' ? '' : (next[index] === brush ? '' : brush);
+      return next;
+    });
   }
 
   function enterSetup() {
@@ -210,24 +538,15 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
     }
   }
 
-  function pgnOf(): string {
-    if (!game) return '';
-    const replay = new Chess(baseFen);
-    const sans: string[] = [];
-    for (const uci of moves) {
-      const move = replay.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] ?? 'q' });
-      sans.push(move.san);
-    }
-    const startMove = Number(baseFen.split(/\s+/)[5] ?? 1);
-    const blackFirst = baseFen.split(/\s+/)[1] === 'b';
-    let pgn = '';
-    sans.forEach((san, i) => {
-      const moveNo = startMove + Math.floor((i + (blackFirst ? 1 : 0)) / 2);
-      if (i === 0 && blackFirst) pgn += `${moveNo}... ${san} `;
-      else if ((i + (blackFirst ? 1 : 0)) % 2 === 0) pgn += `${moveNo}. ${san} `;
-      else pgn += `${san} `;
-    });
-    return pgn.trim();
+  function currentMovetext(): string {
+    return movetext(baseFen, sansOf(baseFen, moves));
+  }
+
+  function fullPgn(): string {
+    const headers = gameInfo?.headers && Object.keys(gameInfo.headers).length
+      ? gameInfo.headers
+      : { Event: 'RateUrMate analysis', Site: 'rateumate.com' };
+    return buildPgn(headers, baseFen, mainSans);
   }
 
   async function copyText(text: string, label: string) {
@@ -240,9 +559,19 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
   }
 
   function shareLink() {
-    const params = new URLSearchParams({ fen: baseFen });
-    if (moves.length) params.set('moves', moves.join(','));
-    void copyText(`${window.location.origin}/analyze?${params.toString()}`, 'Share link');
+    const exploreSlug = params.get('explore');
+    const mateId = params.get('mate');
+    if (exploreSlug) {
+      void copyText(`${window.location.origin}/analyze?explore=${encodeURIComponent(exploreSlug)}`, 'Share link');
+      return;
+    }
+    if (mateId) {
+      void copyText(`${window.location.origin}/analyze?mate=${encodeURIComponent(mateId)}`, 'Share link (opens for your account)');
+      return;
+    }
+    const shareParams = new URLSearchParams({ fen: baseFen });
+    if (mainMoves.length) shareParams.set('moves', mainMoves.join(','));
+    void copyText(`${window.location.origin}/analyze?${shareParams.toString()}`, 'Share link');
   }
 
   async function rateMate() {
@@ -256,7 +585,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
         const response = await fetch(`${apiBase}/api/analyze/pgn`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pgn: headers + pgnOf() }),
+          body: JSON.stringify({ pgn: headers + currentMovetext() }),
         });
         const result = await response.json().catch(() => null);
         if (response.ok && result) {
@@ -269,7 +598,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
           ];
           setAnalysis({
             id: `analyzer-${Date.now()}`,
-            title: 'Your composed mate',
+            title: gameInfo?.title ?? 'Your composed mate',
             credit: result.game?.winner ? `${result.game.winner} wins` : 'Analyzer',
             move: result.mate?.san ?? '',
             pattern: (result.detected_patterns ?? []).map((p: { name: string }) => p.name).slice(0, 2).join(', ') || 'Checkmate',
@@ -362,17 +691,61 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
     } catch { return engine.result.line.pv.join(' '); }
   }, [engine.result, mode, cursor, baseFen, moves, currentFen]);
 
+  // Move-list rows: pairs of plies, honoring a black-to-move start.
+  const moveRows = useMemo(() => {
+    const startMove = Number(baseFen.split(/\s+/)[5] ?? 1);
+    const blackFirst = baseFen.split(/\s+/)[1] === 'b';
+    const rows: { number: number; whitePly: number | null; blackPly: number | null }[] = [];
+    mainSans.forEach((_, ply) => {
+      const isWhite = (ply + (blackFirst ? 1 : 0)) % 2 === 0;
+      const number = startMove + Math.floor((ply + (blackFirst ? 1 : 0)) / 2);
+      const row = rows[rows.length - 1];
+      if (isWhite || !row || row.number !== number) {
+        rows.push({ number, whitePly: isWhite ? ply : null, blackPly: isWhite ? null : ply });
+      } else {
+        row.blackPly = ply;
+      }
+    });
+    return rows;
+  }, [baseFen, mainSans]);
+
+  const moveCell = (ply: number | null) => {
+    if (ply === null) return <span className="block px-2 py-1.5 text-clay">…</span>;
+    const isCurrent = !inVariation && cursor === ply + 1;
+    const isMate = ply === matePly;
+    return (
+      <button
+        type="button"
+        onClick={() => jumpToMain(ply + 1)}
+        aria-current={isCurrent ? 'true' : undefined}
+        aria-label={`Go to move ${mainSans[ply]}${isMate ? ', checkmate' : ''}`}
+        className={`flex min-h-9 w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm tabular-nums transition-colors ${
+          isCurrent ? 'bg-wine font-bold text-paper' : 'hover:bg-[#e9dcc3] hover:text-wine'
+        } ${isMate && !isCurrent ? 'font-bold text-wine' : ''}`}
+      >
+        {mainSans[ply]}
+        {isMate && (
+          <span className={`px-1.5 py-0.5 text-[10px] font-bold tracking-[.1em] uppercase ${isCurrent ? 'bg-paper text-wine' : 'bg-wine text-paper'}`}>
+            Mate
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
-    <div className="mx-auto w-full max-w-[1440px] px-6 pt-12 pb-16 sm:px-10 lg:px-14 xl:px-[72px]">
+    <div className="animate-rise mx-auto w-full max-w-[1440px] px-6 pt-12 pb-16 sm:px-10 lg:px-14 xl:px-[72px]">
       <p className="text-sm font-bold tracking-[.17em] text-wine uppercase">The analysis studio</p>
       <h1 className="mt-3 font-editorial text-[clamp(2.45rem,5vw,4.15rem)] leading-[1.08] tracking-[-.047em]">
-        Compose it. Play it. <em className="font-normal text-wine">Rate the mate.</em>
+        {gameInfo ? <>{gameInfo.title}. <em className="font-normal text-wine">Play the finish.</em></>
+          : <>Compose it. Play it. <em className="font-normal text-wine">Rate the mate.</em></>}
       </h1>
       <p className="mt-4 max-w-2xl leading-7 text-clay">
-        A professional board for mating positions: build any position, play the
-        sequence move by move, verify it with Stockfish Lite in your browser,
-        and get the Mate Beauty Index with its full breakdown.
+        {gameInfo
+          ? 'The full game is on the board, one move before mate. Step through it, branch into your own analysis variation, and verify the finish with Stockfish Lite in your browser.'
+          : 'A professional board for mating positions: build any position, play the sequence move by move, verify it with Stockfish Lite in your browser, and get the Mate Beauty Index with its full breakdown.'}
       </p>
+      {replayLoading && <p role="status" className="mt-4 text-sm font-bold text-wine">Loading the game...</p>}
 
       <div className="mt-9 grid gap-8 lg:grid-cols-[minmax(0,640px)_1fr] lg:gap-12">
         <div>
@@ -383,66 +756,32 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
             <span role="status" className="ml-auto text-sm font-bold text-clay">{mode === 'setup' ? 'Composing position' : status}</span>
           </div>
 
+          {inVariation && mode === 'play' && (
+            <div className="mb-3 flex flex-wrap items-center gap-3 border border-wine bg-[#f6efe0] px-3 py-2">
+              <span className="text-sm font-bold tracking-[.12em] text-wine uppercase">Analysis variation</span>
+              <span className="text-sm text-clay">You branched off the game line. It is preserved.</span>
+              <button type="button" className={`${secondary} ml-auto`} onClick={returnToGame}>Return to game</button>
+            </div>
+          )}
+
           <div className="flex gap-3">
             <div className="hidden w-4 flex-col overflow-hidden border border-[#6c554a] sm:flex" aria-hidden="true">
               <div className="bg-[#f3e9d2] transition-all duration-500" style={{ height: `${100 - evalShare}%` }} />
               <div className="grow bg-[#272223]" />
             </div>
             <div className="relative grow border border-[#6c554a] bg-[#342927] p-2 shadow-[0_18px_40px_#2a1c1240]">
-              <div className="relative grid aspect-square w-full grid-cols-8 grid-rows-8 overflow-hidden" role="grid" aria-label="Interactive chessboard">
-                {Array.from({ length: 64 }, (_, display) => {
-                  const index = flip ? 63 - display : display;
-                  const row = Math.floor(index / 8);
-                  const col = index % 8;
-                  const square = `${files[col]}${8 - row}`;
-                  const light = (row + col) % 2 === 0;
-                  const isSelected = selected === square;
-                  const isTarget = legalTargets.has(square);
-                  const isLast = lastMove !== null && mode === 'play'
-                    && (lastMove.slice(0, 2) === square || lastMove.slice(2, 4) === square);
-                  const bg = isSelected ? 'bg-[#b96e77]' : isLast ? 'bg-[#c99a7c]'
-                    : light ? 'bg-[#e4cfb4]' : 'bg-[#9d7e70]';
-                  return (
-                    <button
-                      key={display}
-                      type="button"
-                      role="gridcell"
-                      aria-label={`${square}${squares[index] ? `, ${squares[index]}` : ''}`}
-                      onClick={() => onSquare(square)}
-                      draggable={mode === 'play' && Boolean(squares[index])}
-                      onDragStart={() => { dragFrom.current = square; setSelected(square); }}
-                      onDragOver={(event) => event.preventDefault()}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        if (dragFrom.current && dragFrom.current !== square) playMove(dragFrom.current, square);
-                        dragFrom.current = null;
-                      }}
-                      className={`relative flex min-w-0 touch-manipulation items-center justify-center ${bg}`}
-                    >
-                      {squares[index] && <Piece piece={squares[index]} className="pointer-events-none size-[92%] drop-shadow-[0_1px_0_#42271c55]" />}
-                      {isTarget && <span aria-hidden="true" className="absolute size-[26%] rounded-full bg-wine/55" />}
-                      {display % 8 === 0 && <span aria-hidden="true" className="absolute top-[2px] left-[3px] text-xs leading-none font-bold text-[#382922]">{8 - row}</span>}
-                      {display >= 56 && <span aria-hidden="true" className="absolute right-[3px] bottom-[2px] text-xs leading-none font-bold text-[#382922]">{files[col]}</span>}
-                    </button>
-                  );
-                })}
-                {lastMove && mode === 'play' && (
-                  <svg aria-hidden="true" viewBox="0 0 8 8" className="pointer-events-none absolute inset-2 h-[calc(100%-1rem)] w-[calc(100%-1rem)]">
-                    {(() => {
-                      const pos = (sq: string) => {
-                        let x = files.indexOf(sq[0]) + 0.5;
-                        let y = 8 - Number(sq[1]) + 0.5;
-                        if (flip) { x = 8 - x; y = 8 - y; }
-                        return [x, y] as const;
-                      };
-                      const [x1, y1] = pos(lastMove.slice(0, 2));
-                      const [x2, y2] = pos(lastMove.slice(2, 4));
-                      return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#792c3e" strokeWidth="0.14" strokeLinecap="round" opacity="0.75" markerEnd="url(#arrowhead)" />;
-                    })()}
-                    <defs><marker id="arrowhead" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><path d="M0 0 L4 2 L0 4 Z" fill="#792c3e" opacity="0.85" /></marker></defs>
-                  </svg>
-                )}
-              </div>
+              <InteractiveBoard
+                squares={squares}
+                flip={flip}
+                mode={mode}
+                turn={mode === 'setup' ? setupTurn : (game?.turn() ?? 'w')}
+                selected={selected}
+                legalTargets={legalTargets}
+                lastMove={lastMove}
+                onSelect={setSelected}
+                onMove={playMove}
+                onSetupSquare={onSetupSquare}
+              />
             </div>
           </div>
 
@@ -488,18 +827,111 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
           )}
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button type="button" className={secondary} disabled={cursor === 0} onClick={() => setCursor(0)} aria-label="Go to start">|‹</button>
-            <button type="button" className={secondary} disabled={cursor === 0} onClick={() => setCursor(cursor - 1)} aria-label="Previous move">‹</button>
-            <button type="button" className={secondary} disabled={cursor >= moves.length} onClick={() => setCursor(cursor + 1)} aria-label="Next move">›</button>
-            <button type="button" className={secondary} disabled={cursor >= moves.length} onClick={() => setCursor(moves.length)} aria-label="Go to end">›|</button>
+            <button type="button" className={secondary} disabled={cursor <= minCursor} onClick={() => goTo(minCursor)} aria-label={inVariation ? 'Go to start of variation' : 'Go to start'}>|‹</button>
+            <button type="button" className={secondary} disabled={cursor <= minCursor} onClick={() => goTo(cursor - 1)} aria-label="Previous move">‹</button>
+            <button type="button" className={secondary} disabled={cursor >= moves.length} onClick={() => goTo(cursor + 1)} aria-label="Next move">›</button>
+            <button type="button" className={secondary} disabled={cursor >= moves.length} onClick={() => goTo(moves.length)} aria-label="Go to end">›|</button>
             <span className="text-sm text-clay" role="status">
-              {moves.length ? `Move ${cursor} of ${moves.length}: ${pgnOf()}` : 'No moves played yet. Click or drag a piece.'}
+              {moves.length
+                ? `${inVariation ? 'Variation' : 'Move'} ${cursor - minCursor} of ${moves.length - minCursor}${cursor > minCursor ? `: ${sansOf(baseFen, moves)[cursor - 1] ?? ''}` : ''}`
+                : 'No moves played yet. Drag or click a piece.'}
             </span>
           </div>
+          <p className="mt-2 text-xs text-clay">Keyboard: ← → step through moves, Home and End jump to the start and finish. Drag pieces, or click a piece then its destination.</p>
           {note && <p role="status" className="mt-3 border border-rule bg-[#f6efe0] px-3 py-2 text-sm leading-6">{note}</p>}
         </div>
 
         <div className="min-w-0 space-y-6">
+          {gameInfo && (
+            <section aria-labelledby="game-header-title" className="border-t-2 border-wine bg-[#f6efe0] p-5 sm:p-6">
+              <p className="text-sm font-bold tracking-[.17em] text-wine uppercase">
+                {gameInfo.sourceLabel ?? 'Game'}{gameInfo.published !== undefined
+                  ? gameInfo.published ? ' · Published' : ' · Private' : ''}
+              </p>
+              <h2 id="game-header-title" className="mt-2 font-editorial text-3xl leading-tight">
+                {gameInfo.white}{gameInfo.whiteRating ? <span className="text-xl text-clay"> ({gameInfo.whiteRating})</span> : ''}
+                <span className="text-wine"> vs </span>
+                {gameInfo.black}{gameInfo.blackRating ? <span className="text-xl text-clay"> ({gameInfo.blackRating})</span> : ''}
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-clay">
+                {[gameInfo.event, gameInfo.date].filter(Boolean).join(' · ')}
+                {gameInfo.patterns?.length ? ` · ${gameInfo.patterns.join(', ')}` : ''}
+              </p>
+              {gameInfo.mbi !== undefined && (
+                <p className="mt-3 font-editorial text-5xl leading-none text-wine">
+                  {Math.round(gameInfo.mbi)} <span className="text-lg">MBI</span>
+                </p>
+              )}
+              {gameInfo.note && <p className="mt-3 leading-7 text-clay">{gameInfo.note}</p>}
+              {gameInfo.provenance && <p className="mt-2 text-xs leading-5 text-clay">{gameInfo.provenance}</p>}
+              {gameInfo.sourceUrl && (
+                <a href={gameInfo.sourceUrl} target="_blank" rel="noreferrer" className={`${secondary} mt-4`}>
+                  Original game
+                </a>
+              )}
+            </section>
+          )}
+
+          {mainSans.length > 0 && (
+            <section aria-labelledby="move-list-title" className="border border-rule bg-[#f6efe0] p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 id="move-list-title" className="font-editorial text-2xl">Moves</h2>
+                <button type="button" className={secondary} onClick={() => void copyText(fullPgn(), 'PGN')}>
+                  Copy PGN
+                </button>
+              </div>
+              <div className="mt-3 max-h-80 overflow-y-auto border-y border-rule">
+                <table className="w-full border-collapse">
+                  <caption className="sr-only">Game moves. Select a move to jump to that position.</caption>
+                  <tbody>
+                    {moveRows.map((row) => (
+                      <tr key={row.number} className="border-b border-rule/60 last:border-b-0">
+                        <th scope="row" className="w-12 px-2 py-1 text-left text-sm font-normal text-clay tabular-nums">{row.number}.</th>
+                        <td className="w-[calc(50%-24px)] p-0">{moveCell(row.whitePly)}</td>
+                        <td className="w-[calc(50%-24px)] p-0">{moveCell(row.blackPly)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {inVariation && (
+                <div className="mt-4 border border-wine bg-[#fbf6ea] p-3">
+                  <p className="text-sm font-bold tracking-[.12em] text-wine uppercase">Analysis variation</p>
+                  <p className="mt-2 flex flex-wrap gap-1">
+                    {variationSans.map((san, i) => {
+                      const ply = branchPly + i;
+                      const isCurrent = cursor === ply + 1;
+                      return (
+                        <button
+                          key={ply}
+                          type="button"
+                          onClick={() => goTo(ply + 1)}
+                          aria-current={isCurrent ? 'true' : undefined}
+                          className={`min-h-9 px-2 py-1 text-sm tabular-nums ${isCurrent ? 'bg-wine font-bold text-paper' : 'hover:bg-[#e9dcc3] hover:text-wine'}`}
+                        >
+                          {san}
+                        </button>
+                      );
+                    })}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button type="button" className={secondary} disabled={cursor <= minCursor} onClick={() => goTo(cursor - 1)}>Undo</button>
+                    <button type="button" className={secondary} disabled={cursor >= moves.length} onClick={() => goTo(cursor + 1)}>Redo</button>
+                    <button type="button" className={primary} onClick={returnToGame}>Return to game</button>
+                  </div>
+                </div>
+              )}
+
+              <details className="mt-4">
+                <summary className="min-h-11 cursor-pointer py-2 text-sm font-bold text-wine">
+                  Read the full PGN
+                </summary>
+                <pre className="mt-1 max-h-72 overflow-auto border border-rule bg-[#fbf6ea] p-3 font-mono text-xs leading-6 whitespace-pre-wrap">{fullPgn()}</pre>
+              </details>
+            </section>
+          )}
+
           <section aria-labelledby="rate-title" className="border-t-2 border-wine bg-[#f6efe0] p-5 sm:p-6">
             <h2 id="rate-title" className="font-editorial text-3xl">Mate Beauty Index</h2>
             <p className="mt-2 text-sm leading-6 text-clay">
@@ -577,13 +1009,18 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
               placeholder={'[Result "1-0"]\n\n1. e4 e5 ...'} className={`${field} mt-1.5 resize-y`} />
             <button type="button" className={`${secondary} mt-2`} onClick={() => {
               try {
-                const loaded = new Chess();
-                loaded.loadPgn(pgnInput);
-                const history = loaded.history({ verbose: true });
-                const startFen = loaded.header().FEN || START_FEN;
-                if (loadPosition(startFen, history.map((m) => `${m.from}${m.to}${m.promotion ?? ''}`))) {
+                const parsed = parsePgn(pgnInput);
+                const info: GameInfo = {
+                  title: parsed.headers.Event || 'Loaded game',
+                  white: parsed.headers.White || 'White',
+                  black: parsed.headers.Black || 'Black',
+                  event: parsed.headers.Event,
+                  date: parsed.headers.Date,
+                  headers: parsed.headers,
+                };
+                if (loadPosition(parsed.baseFen, parsed.ucis, info)) {
                   setMode('play');
-                  setNote(`PGN loaded: ${history.length} moves. Step through it, then rate the mate.`);
+                  setNote(`PGN loaded: ${parsed.ucis.length} moves. Step through it, branch into a variation, then rate the mate.`);
                 }
               } catch {
                 setNote('That PGN could not be read. Check the moves and try again.');
@@ -591,7 +1028,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
             }}>Load PGN</button>
             <div className="mt-5 flex flex-wrap gap-2 border-t border-rule pt-4">
               <button type="button" className={secondary} onClick={() => void copyText(currentFen, 'FEN')}>Copy FEN</button>
-              <button type="button" className={secondary} disabled={!moves.length} onClick={() => void copyText(pgnOf(), 'PGN')}>Copy PGN</button>
+              <button type="button" className={secondary} disabled={!mainMoves.length} onClick={() => void copyText(fullPgn(), 'PGN')}>Copy PGN</button>
               <button type="button" className={secondary} onClick={shareLink}>Copy share link</button>
               <button type="button" className={secondary} onClick={() => { loadPosition(START_FEN); setMode('play'); }}>New game</button>
             </div>

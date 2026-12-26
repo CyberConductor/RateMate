@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { decodeFen } from './chess';
 
 const files = 'abcdefgh';
@@ -37,3 +38,279 @@ export function Board({ fen, marks = [], coordinates = false, label, flip = fals
   </div>;
 }
 
+
+export type LegalTarget = { capture: boolean; promotion: boolean };
+
+type DragState = {
+  from: string;
+  piece: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  active: boolean;
+  over: string | null;
+};
+
+// Interactive board driven by Pointer Events (mouse, touch, pen):
+// - press a piece and drag: the piece follows the pointer, legal squares
+//   show dots (quiet moves) or rings (captures), release to drop.
+// - click-click also works: click a piece, then click its destination.
+// - pawn promotion opens a picker instead of auto-queening.
+// - touch-action: none keeps touch drags from scrolling the page.
+// In setup mode every press reports the square so the caller can place
+// or remove pieces with its brush.
+export function InteractiveBoard({
+  squares,
+  flip,
+  mode,
+  turn,
+  selected,
+  legalTargets,
+  lastMove,
+  onSelect,
+  onMove,
+  onSetupSquare,
+}: {
+  squares: string[];
+  flip: boolean;
+  mode: 'play' | 'setup';
+  turn: 'w' | 'b';
+  selected: string | null;
+  legalTargets: Map<string, LegalTarget>;
+  lastMove: string | null;
+  onSelect: (square: string | null) => void;
+  onMove: (from: string, to: string, promotion?: string) => void;
+  onSetupSquare: (square: string) => void;
+}) {
+  const boardRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const handledClickAt = useRef(0);
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
+
+  const squareAt = (clientX: number, clientY: number): string | null => {
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const col = Math.floor(((clientX - rect.left) / rect.width) * 8);
+    const row = Math.floor(((clientY - rect.top) / rect.height) * 8);
+    if (col < 0 || col > 7 || row < 0 || row > 7) return null;
+    const display = row * 8 + col;
+    const index = flip ? 63 - display : display;
+    return `${files[index % 8]}${8 - Math.floor(index / 8)}`;
+  };
+
+  const pieceAt = (square: string) => squares[(8 - Number(square[1])) * 8 + files.indexOf(square[0])] ?? '';
+  const ownPiece = (square: string) => {
+    const piece = pieceAt(square);
+    return piece !== '' && (turn === 'w') === (piece === piece.toUpperCase());
+  };
+
+  const attemptMove = (from: string, to: string) => {
+    if (legalTargets.get(to)?.promotion) {
+      setPromotion({ from, to });
+      return;
+    }
+    onMove(from, to);
+  };
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (promotion) return;
+    const square = squareAt(event.clientX, event.clientY);
+    if (!square) return;
+    handledClickAt.current = Date.now();
+    if (mode === 'setup') {
+      onSetupSquare(square);
+      return;
+    }
+    boardRef.current?.setPointerCapture(event.pointerId);
+    if (selected && selected !== square && legalTargets.has(square)) {
+      // Second click of a click-click move (or a press on the target).
+      dragRef.current = null;
+      setDrag(null);
+      attemptMove(selected, square);
+      return;
+    }
+    if (ownPiece(square)) {
+      onSelect(square);
+      const next: DragState = {
+        from: square, piece: pieceAt(square), pointerId: event.pointerId,
+        startX: event.clientX, startY: event.clientY,
+        x: event.clientX, y: event.clientY, active: false, over: square,
+      };
+      dragRef.current = next;
+      setDrag(next);
+    } else if (selected !== square) {
+      onSelect(null);
+    }
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = dragRef.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
+    const next: DragState = {
+      ...current,
+      x: event.clientX, y: event.clientY,
+      active: current.active || moved > 6,
+      over: squareAt(event.clientX, event.clientY),
+    };
+    dragRef.current = next;
+    setDrag(next);
+  };
+
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    handledClickAt.current = Date.now();
+    const current = dragRef.current;
+    dragRef.current = null;
+    setDrag(null);
+    if (!current || current.pointerId !== event.pointerId || !current.active) return;
+    const target = squareAt(event.clientX, event.clientY);
+    if (target && target !== current.from && legalTargets.has(target)) {
+      attemptMove(current.from, target);
+    }
+    // Illegal drop: the piece snaps back and stays selected, so the
+    // player can still click a destination.
+  };
+
+  const onSquareClick = (square: string) => {
+    // Pointer input already handled this press; only keyboard activation
+    // (Enter/Space on a focused square) should reach here.
+    if (Date.now() - handledClickAt.current < 600) return;
+    if (promotion) return;
+    if (mode === 'setup') { onSetupSquare(square); return; }
+    if (selected && selected !== square && legalTargets.has(square)) {
+      attemptMove(selected, square);
+    } else if (ownPiece(square)) {
+      onSelect(square);
+    } else {
+      onSelect(null);
+    }
+  };
+
+  const boardRect = boardRef.current?.getBoundingClientRect();
+  const squareSize = boardRect ? boardRect.width / 8 : 0;
+
+  return (
+    <div
+      ref={boardRef}
+      role="grid"
+      aria-label="Interactive chessboard"
+      className="relative grid aspect-square w-full touch-none grid-cols-8 grid-rows-8 overflow-hidden select-none"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => { dragRef.current = null; setDrag(null); }}
+    >
+      {Array.from({ length: 64 }, (_, display) => {
+        const index = flip ? 63 - display : display;
+        const row = Math.floor(index / 8);
+        const col = index % 8;
+        const square = `${files[col]}${8 - row}`;
+        const light = (row + col) % 2 === 0;
+        const target = mode === 'play' ? legalTargets.get(square) : undefined;
+        const isSelected = mode === 'play' && selected === square;
+        const isLast = mode === 'play' && lastMove !== null
+          && (lastMove.slice(0, 2) === square || lastMove.slice(2, 4) === square);
+        const isDragOver = drag?.active && drag.over === square && drag.from !== square;
+        const bg = isSelected ? 'bg-[#b96e77]'
+          : isDragOver ? (target ? 'bg-[#a85768]' : 'bg-[#c4a189]')
+          : isLast ? 'bg-[#c99a7c]'
+          : light ? 'bg-[#e4cfb4]' : 'bg-[#9d7e70]';
+        const draggingThis = drag?.active && drag.from === square;
+        return (
+          <button
+            key={display}
+            type="button"
+            role="gridcell"
+            aria-label={`${square}${squares[index] ? `, ${squares[index]}` : ''}`}
+            onClick={() => onSquareClick(square)}
+            className={`relative flex min-w-0 items-center justify-center ${bg} ${mode === 'play' && ownPiece(square) ? 'cursor-grab active:cursor-grabbing' : ''}`}
+          >
+            {squares[index] && (
+              <Piece
+                piece={squares[index]}
+                className={`pointer-events-none size-[92%] drop-shadow-[0_1px_0_#42271c55] ${draggingThis ? 'opacity-25' : ''}`}
+              />
+            )}
+            {target && !target.capture && (
+              <span aria-hidden="true" className="pointer-events-none absolute size-[27%] rounded-full bg-wine/50" />
+            )}
+            {target && target.capture && (
+              <span aria-hidden="true" className="pointer-events-none absolute inset-[3%] rounded-full border-[5px] border-wine/60" />
+            )}
+            {display % 8 === 0 && <span aria-hidden="true" className="pointer-events-none absolute top-[2px] left-[3px] text-xs leading-none font-bold text-[#382922]">{8 - row}</span>}
+            {display >= 56 && <span aria-hidden="true" className="pointer-events-none absolute right-[3px] bottom-[2px] text-xs leading-none font-bold text-[#382922]">{files[col]}</span>}
+          </button>
+        );
+      })}
+
+      {lastMove && mode === 'play' && !drag?.active && (
+        <svg aria-hidden="true" viewBox="0 0 8 8" className="pointer-events-none absolute inset-0 h-full w-full">
+          {(() => {
+            const pos = (sq: string) => {
+              let x = files.indexOf(sq[0]) + 0.5;
+              let y = 8 - Number(sq[1]) + 0.5;
+              if (flip) { x = 8 - x; y = 8 - y; }
+              return [x, y] as const;
+            };
+            const [x1, y1] = pos(lastMove.slice(0, 2));
+            const [x2, y2] = pos(lastMove.slice(2, 4));
+            return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#792c3e" strokeWidth="0.13" strokeLinecap="round" opacity="0.7" markerEnd="url(#move-arrowhead)" />;
+          })()}
+          <defs><marker id="move-arrowhead" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><path d="M0 0 L4 2 L0 4 Z" fill="#792c3e" opacity="0.85" /></marker></defs>
+        </svg>
+      )}
+
+      {drag?.active && boardRect && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute z-20 drop-shadow-[0_10px_14px_#21181166]"
+          style={{
+            width: squareSize, height: squareSize,
+            left: drag.x - boardRect.left - squareSize / 2,
+            top: drag.y - boardRect.top - squareSize / 2,
+          }}
+        >
+          <Piece piece={drag.piece} className="size-full" />
+        </div>
+      )}
+
+      {promotion && (
+        <div className="absolute inset-0 z-30 grid place-items-center bg-night/55 p-4" role="dialog" aria-label="Choose promotion piece">
+          <div className="border border-rule bg-[#f6efe0] p-4 shadow-[0_18px_40px_#21181166]">
+            <p className="text-center text-sm font-bold tracking-[.14em] text-wine uppercase">Promote to</p>
+            <div className="mt-3 flex gap-2">
+              {['q', 'r', 'b', 'n'].map((kind) => {
+                const piece = turn === 'w' ? kind.toUpperCase() : kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-label={`Promote to ${kind === 'q' ? 'queen' : kind === 'r' ? 'rook' : kind === 'b' ? 'bishop' : 'knight'}`}
+                    className="grid size-16 place-items-center border border-rule bg-[#fbf6ea] transition-colors hover:border-wine hover:bg-[#e9dcc3] sm:size-20"
+                    onClick={() => {
+                      const pending = promotion;
+                      setPromotion(null);
+                      onMove(pending.from, pending.to, kind);
+                    }}
+                  >
+                    <Piece piece={piece} className="size-[88%]" />
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              className="mt-3 min-h-11 w-full border border-rule text-sm font-bold hover:border-wine hover:text-wine"
+              onClick={() => setPromotion(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

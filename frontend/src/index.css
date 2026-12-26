@@ -4,14 +4,28 @@
 @theme {
   --font-sans: 'DM Sans', sans-serif;
   --font-editorial: 'Playfair Display', Georgia, serif;
-  --color-ink: #22201e;
-  --color-night: #211d1c;
-  --color-paper: #efe5d0;
-  --color-parchment: #e3d5ba;
-  --color-wine: #792c3e;
-  --color-rose: #e3a1ab;
-  --color-clay: #665c55;
-  --color-rule: #c9b995;
+  --color-ink: #211a17;
+  --color-night: #1c1715;
+  --color-paper: #f1e7d0;
+  --color-parchment: #e4d6b8;
+  --color-ivory: #f8f1de;
+  --color-wine: #722639;
+  --color-rose: #e0a0aa;
+  --color-clay: #63564d;
+  --color-rule: #c6b28c;
+  --color-bronze: #9a7b4f;
+  --animate-rise: rise 0.65s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
 }
 
 @layer base {
@@ -22,13 +36,15 @@
   }
 
   body {
-    background:
-      radial-gradient(1100px 520px at 85% -120px, #7a2e3f14, transparent 60%),
-      radial-gradient(900px 480px at -160px 38%, #9d7e7026, transparent 55%),
-      var(--color-paper);
+    background: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
     font-size: 16px;
+  }
+
+  ::selection {
+    background: var(--color-wine);
+    color: var(--color-ivory);
   }
 
   section[id] {
