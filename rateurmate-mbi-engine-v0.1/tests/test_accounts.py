@@ -92,9 +92,11 @@ def test_chesscom_verify_and_import_without_duplicates(client, monkeypatch):
     assert linked.status_code == 200, linked.text
     code = linked.json()["account"]["verification_code"]
     assert code.startswith("RUM-")
-    # Import before verification is refused.
-    assert client.post("/api/accounts/chesscom/import",
-                       headers=auth(token)).status_code == 403
+    # Import before verification works, but the account stays unverified.
+    early = client.post("/api/accounts/chesscom/import", headers=auth(token))
+    assert early.status_code == 200, early.text
+    assert early.json()["imported"] == 1
+    assert early.json()["account"]["verified"] is False
     # Wrong location does not verify.
     assert client.post("/api/accounts/chesscom/verify",
                        headers=auth(token)).status_code == 422
@@ -106,7 +108,8 @@ def test_chesscom_verify_and_import_without_duplicates(client, monkeypatch):
     first = client.post("/api/accounts/chesscom/import", headers=auth(token))
     assert first.status_code == 200, first.text
     body = first.json()
-    assert body["imported"] == 1 and body["best_mate"]["opponent"] == "opponent"
+    assert body["imported"] == 0 and body["duplicates"] == 1
+    assert body["best_mate"]["opponent"] == "opponent"
     assert body["best_mate"]["mating_move"] == "Qh4#"
     second = client.post("/api/accounts/chesscom/import", headers=auth(token))
     assert second.json()["imported"] == 0 and second.json()["duplicates"] == 1
