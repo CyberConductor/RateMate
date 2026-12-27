@@ -71,3 +71,44 @@
     }
   }
 }
+
+/* Chosen design: dark is the reference, light is a warm parchment twin.
+   Tailwind color utilities resolve through these variables, so flipping
+   data-theme re-skins nav, home, explore, community and leaderboard. */
+[data-theme='dark'] {
+  --color-ink: #f3ead9;
+  --color-night: #161313;
+  --color-paper: #f3ead9;
+  --color-parchment: #1d1917;
+  --color-ivory: #26201d;
+  --color-wine: #7c2d40;
+  --color-rose: #d98a97;
+  --color-clay: #b3a294;
+  --color-rule: #3b3330;
+  --color-bronze: #b08d57;
+  --board-light: #8d8882;
+  --board-dark: #454140;
+  --board-mark: #a85a66;
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --color-ink: #241b16;
+  --color-night: #f1e4c8;
+  --color-paper: #241b16;
+  --color-parchment: #f7ecd2;
+  --color-ivory: #fbf3dd;
+  --color-wine: #722639;
+  --color-rose: #8e3448;
+  --color-clay: #6d5b4c;
+  --color-rule: #d8c49c;
+  --color-bronze: #9a7b4f;
+  --board-light: #ecd9b4;
+  --board-dark: #a87f63;
+  --board-mark: #b96e77;
+  color-scheme: light;
+}
+
+[data-theme] {
+  background: var(--color-night);
+}

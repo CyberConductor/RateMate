@@ -28,7 +28,7 @@ export function Board({ fen, marks = [], coordinates = false, label, flip = fals
       const rank = 8 - row;
       const tag = marks.indexOf(`${files[col]}${rank}`);
       const light = (row + col) % 2 === 0;
-      const square = tag === 1 ? 'bg-[#b96e77]' : tag === 0 ? 'bg-[#bd9190]' : light ? 'bg-[#e4cfb4]' : 'bg-[#9d7e70]';
+      const square = tag >= 0 ? 'bg-(--board-mark)' : light ? 'bg-(--board-light)' : 'bg-(--board-dark)';
       return <div aria-hidden="true" key={display} className={`relative flex min-w-0 items-center justify-center ${square}`}>
         {squares[index] && <Piece piece={squares[index]} className="size-[92%] drop-shadow-[0_1px_0_#42271c55]" />}
         {coordinates && display % 8 === 0 && <span className="absolute top-[2px] left-[3px] text-xs leading-none font-bold text-[#382922]">{rank}</span>}
@@ -217,7 +217,7 @@ export function InteractiveBoard({
         const bg = isSelected ? 'bg-[#b96e77]'
           : isDragOver ? (target ? 'bg-[#a85768]' : 'bg-[#c4a189]')
           : isLast ? 'bg-[#c99a7c]'
-          : light ? 'bg-[#e4cfb4]' : 'bg-[#9d7e70]';
+          : light ? 'bg-(--board-light)' : 'bg-(--board-dark)';
         const draggingThis = drag?.active && drag.from === square;
         return (
           <button

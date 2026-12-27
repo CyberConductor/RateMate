@@ -37,8 +37,7 @@ function Icon({ name, className = 'size-5' }: { name: string; className?: string
 
 function Brand() {
   return <a href="#home" className="inline-flex min-h-11 shrink-0 items-center gap-2.5" aria-label="RateUrMate home">
-    <span className="grid size-9 place-items-center bg-wine"><Piece piece="N" className="size-[29px]" /></span>
-    <span className="font-editorial text-[25px] leading-none font-semibold tracking-[-.06em]">RateUrMate<span className="text-rose">.</span></span>
+    <span className="font-editorial text-[27px] leading-none font-semibold tracking-[-.02em]">RateUrMate</span>
   </a>;
 }
 
@@ -96,7 +95,7 @@ function Dialog({ title: heading, children, onClose }: { title: string; children
       if (previous instanceof HTMLElement) previous.focus();
     };
   }, []);
-  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }} className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[min(680px,calc(100%-2rem))] overflow-y-auto border border-[#c9b995] bg-[#e9dcbc] text-ink shadow-[0_24px_60px_#21181155] backdrop:bg-black/65">
+  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }} className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[min(680px,calc(100%-2rem))] overflow-y-auto border border-rule bg-parchment text-ink shadow-[0_24px_60px_rgba(0,0,0,.45)] backdrop:bg-black/65">
     <div className="p-5 sm:p-8">
       <div className="mb-6 flex items-start justify-between gap-4"><h2 id="dialog-title" className="font-editorial text-3xl leading-tight sm:text-4xl">{heading}</h2><button type="button" onClick={onClose} aria-label="Close dialog" className="grid size-11 shrink-0 place-items-center border border-rule hover:text-wine"><Icon name="close" /></button></div>
       {children}
@@ -240,7 +239,14 @@ export default function App() {
   const isAnalyzerPage = window.location.pathname.replace(/^\/+|\/+$/g, '') === 'analyze';
   const [active, setActive] = useState(window.location.hash.slice(1) || 'home');
   const [menu, setMenu] = useState(false);
-  const [finalMove, setFinalMove] = useState(true);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { return localStorage.getItem('rateurmate-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+  });
+  const [fenCopied, setFenCopied] = useState(false);
+  useEffect(() => {
+    try { localStorage.setItem('rateurmate-theme', theme); } catch { /* private mode */ }
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
   const [modal, setModal] = useState<'login' | 'signup' | 'profile' | 'forgot' | 'reset' | null>(null);
   const [selected, setSelected] = useState<Position | null>(null);
   const [user, setUser] = useState<AccountUser | null>(null);
@@ -716,14 +722,21 @@ export default function App() {
   }
 
   return <>
-    <div className="bg-night text-paper" id="home">
+    <div data-theme={theme} className="min-h-screen bg-night text-paper transition-colors" id="home">
       <header className="relative z-10 border-b border-white/12">
-        <div className={`${frame} flex min-h-[72px] items-center justify-between gap-5`}>
+        <div className={`${frame} relative flex min-h-[72px] items-center justify-between gap-5`}>
           <Brand />
-          <nav aria-label="Main navigation" className="hidden items-stretch gap-6 lg:flex xl:gap-8">
-            {links.map(([id, label]) => <a key={id} href={id === 'analyze' ? '/analyze' : id === 'home' && isAnalyzerPage ? '/' : `#${id}`} aria-current={active === id ? 'page' : undefined} className={`relative flex min-h-[72px] items-center text-sm font-semibold transition-colors hover:text-rose ${active === id ? 'text-paper after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-rose' : 'text-[#d3c7bd]'}`}>{label}</a>)}
+          <nav aria-label="Main navigation" className="absolute left-1/2 hidden -translate-x-1/2 items-stretch gap-10 lg:flex">
+            {[links[2],links[1],links[4]].map(([id, label]) => <a key={id} href={id === 'analyze' ? '/analyze' : `#${id}`} aria-current={active === id ? 'page' : undefined} className={`relative flex min-h-[72px] items-center text-[15px] font-medium transition-colors hover:text-rose ${active === id ? 'text-paper' : 'text-clay'}`}>{label}</a>)}
           </nav>
-          <div className="hidden items-center gap-2 lg:flex xl:gap-3">
+          <div className="hidden items-center gap-4 lg:flex">
+            <div className="flex items-center gap-2 text-sm" aria-label="Color theme">
+              <span className={theme === 'light' ? 'font-bold' : 'text-clay'}>Light</span>
+              <button type="button" role="switch" aria-checked={theme === 'dark'} aria-label="Toggle dark mode" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="relative h-6 w-11 shrink-0 rounded-full border border-rule bg-parchment transition-colors">
+                <span className={`absolute top-1/2 size-4 -translate-y-1/2 rounded-full bg-wine transition-all ${theme === 'dark' ? 'left-[24px]' : 'left-[3px]'}`} />
+              </button>
+              <span className={theme === 'dark' ? 'font-bold' : 'text-clay'}>Dark</span>
+            </div>
             {name ? <button type="button" onClick={() => openAccount('profile')} className={`${control} max-w-[180px] truncate border border-white/25 hover:border-rose`}>{name}</button> : <>
               <button type="button" onClick={() => openAccount('login')} className={`${control} px-3 hover:text-rose`}>Log in</button>
               <button type="button" onClick={() => openAccount('signup')} className={`${primary} border border-[#a85768]`}>Sign up <Icon name="arrow" className="size-4" /></button>
@@ -733,6 +746,7 @@ export default function App() {
         </div>
         {menu && <nav id="mobile-menu" aria-label="Mobile navigation" className={`${frame} absolute left-1/2 w-full -translate-x-1/2 border-b border-white/20 bg-night pb-4 lg:hidden`}>
           {links.map(([id, label]) => <a key={id} href={id === 'analyze' ? '/analyze' : id === 'home' && isAnalyzerPage ? '/' : `#${id}`} aria-current={active === id ? 'page' : undefined} onClick={() => setMenu(false)} className="flex min-h-11 items-center border-b border-white/10 hover:text-rose">{label}</a>)}
+          <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="flex min-h-11 w-full items-center justify-between border-b border-white/10">Theme<span className="font-bold text-rose">{theme === 'dark' ? 'Dark' : 'Light'}</span></button>
           <div className="mt-3 flex flex-wrap gap-2">{name ? <button onClick={() => openAccount('profile')} className={primary}>Your account</button> : <><button onClick={() => openAccount('login')} className={control}>Log in</button><button onClick={() => openAccount('signup')} className={primary}>Sign up</button></>}</div>
         </nav>}
       </header>
@@ -740,113 +754,75 @@ export default function App() {
       <main>
         {isAnalyzerPage ? <div className="bg-parchment text-ink"><AnalyzerPage apiBase={apiBase()} /></div> : <>
         {view === 'home' && <>
-        <section aria-labelledby="hero-title" className={`${frame} animate-rise grid items-center gap-12 pt-14 pb-16 md:pt-20 md:pb-24 lg:grid-cols-[minmax(0,1fr)_minmax(325px,39%)] lg:gap-8 xl:gap-12`}>
-          <div className="min-w-0">
-            <div className={`${overline} flex items-center gap-3 text-rose`}><Icon name="diamond" className="size-3.5 shrink-0" /> THE ART OF CHECKMATE</div>
-            <h1 id="hero-title" className="mt-6 font-editorial text-[clamp(3rem,6.5vw,5.6rem)] leading-[1.03] tracking-[-.055em]">
-              Not all checkmates<br className="hidden lg:block" /> are <em className="font-normal text-rose">equal.</em>
-            </h1>
-            <p className="mt-7 max-w-[440px] text-[17px] leading-[1.65] text-[#dbcec3]">RateUrMate scores the beauty of a finish with the Mate Beauty Index. Analyze a mate, import your own games, and see where your best ending stands.</p>
-            <div className="mt-9 flex flex-wrap items-center gap-4">
-              <a href="/analyze" className={`${primary} min-h-13 border border-[#a85768] px-7 text-[15px]`}>Analyze a mate <Icon name="arrow" className="size-[18px]" /></a>
-              <button type="button" onClick={() => openAccount(name ? 'profile' : 'signup')} className="min-h-11 text-[15px] font-bold text-paper underline decoration-rose decoration-2 underline-offset-8 hover:text-rose">Import your games</button>
-            </div>
-          </div>
+        <section aria-labelledby="hero-title" className={`${frame} animate-rise pt-12 pb-14 text-center md:pt-16`}>
+          <h1 id="hero-title" className="mx-auto max-w-4xl text-[clamp(2.1rem,4vw,3.15rem)] leading-[1.12] font-semibold tracking-[-.03em]">How beautiful is your checkmate?</h1>
+          <p className="mx-auto mt-4 max-w-xl text-[17px] leading-7 text-clay">Go beyond the result. Discover what makes a mate great.</p>
+          <a href="/analyze" className={`${primary} mt-7 min-h-12 px-6 text-[15px]`}>Analyze a mate <Icon name="arrow" className="size-4" /></a>
 
-          <figure className="relative mx-auto w-full max-w-[462px] pr-4 sm:pr-8 lg:mx-0 lg:justify-self-end">
-            <div className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold tracking-[.12em] text-[#dbc9bb] uppercase">
-              <span className="flex items-center gap-2.5"><span className="size-1.5 bg-rose" aria-hidden="true" /> Featured position</span>
-              <span className="text-xs text-[#c3afa2]">Fig. 01</span>
-            </div>
-            <div className="border border-[#5d4c44] bg-[#302724] p-[9px] shadow-[0_16px_38px_#0d090740]">
-              <Board fen={finalMove ? opera.fen : '1n2kb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2KR4 w - - 0 17'} marks={finalMove ? opera.marks : ['d1']} coordinates label={finalMove ? 'The Opera Game. White rook on d8 checkmates the black king on e8.' : 'The Opera Game before the final move. White rook on d1.'} />
-            </div>
-            <aside className="absolute right-0 bottom-[77px] flex min-w-[100px] flex-col items-center border border-rule bg-parchment px-3.5 py-2.5 text-ink shadow-[0_8px_24px_#21181138] sm:min-w-[115px] sm:px-4 sm:py-3" aria-label={`Mate Beauty Index ${scoreOf(opera)} out of 100`}>
-              <span className="text-xs font-bold tracking-[.14em] text-wine uppercase">MBI score</span>
-              <span className="font-editorial text-[43px] leading-tight tracking-[-.08em] text-wine sm:text-[48px]">{scoreOf(opera)}</span>
-              <span className="text-xs font-bold tracking-[.09em] text-clay uppercase">out of 100</span>
+          <div className="mx-auto mt-12 grid w-full max-w-[1080px] grid-cols-1 items-stretch gap-6 text-left lg:grid-cols-[minmax(0,1.08fr)_minmax(340px,.92fr)] lg:gap-8">
+            <figure className="w-full min-w-0">
+              <div className="grid grid-cols-[22px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_22px]">
+                <div aria-hidden="true" className="grid grid-rows-8 pr-2 text-right text-[13px] text-clay">{[8,7,6,5,4,3,2,1].map((rank) => <span key={rank} className="flex items-center justify-end">{rank}</span>)}</div>
+                <div className="border border-rule shadow-[0_18px_45px_rgba(0,0,0,.28)]">
+                  <Board fen={opera.fen} marks={['d8']} label="The Opera Game final position. White rook on d8 checkmates the black king on e8." />
+                </div>
+                <span />
+                <div aria-hidden="true" className="grid grid-cols-8 pt-1 text-center text-[13px] text-clay">{'abcdefgh'.split('').map((file) => <span key={file}>{file}</span>)}</div>
+              </div>
+              <figcaption className="mt-2 flex items-center justify-between gap-3 pl-[22px] text-sm text-clay">
+                <span>Paul Morphy · Paris, 1858</span><span className="font-bold text-rose">17. Rd8#</span>
+              </figcaption>
+            </figure>
+
+            <aside className="min-w-0 border border-rule bg-parchment p-6 shadow-[0_18px_45px_rgba(0,0,0,.18)] sm:p-8" aria-label="Opera Game Mate Beauty Index analysis">
+              <h2 className="font-editorial text-[32px] leading-tight font-semibold">The Opera Game</h2>
+              <p className="mt-2 text-[15px] leading-6 text-clay">A quiet masterpiece. Brilliance in the final move.</p>
+              <div className="mt-6 font-editorial text-[76px] leading-none font-medium">{scoreOf(opera)}</div>
+              <p className="mt-2 text-xs font-bold tracking-[.22em] text-clay uppercase">Mate Beauty Index</p>
+              <ul className="mt-8 space-y-4" aria-label="MBI component scores">
+                {dimensions.map((dimension, i) => <li key={dimension.name} className="grid grid-cols-[minmax(118px,1fr)_minmax(90px,1.2fr)_28px] items-center gap-3 text-sm">
+                  <span>{dimension.name}</span>
+                  <span className="h-[5px] rounded-full bg-rule" aria-hidden="true"><span className="block h-full rounded-full bg-wine" style={{ width: `${Math.max(0, Math.min(100, Math.round(opera.ratings[i])))}%` }} /></span>
+                  <span className="text-right tabular-nums text-clay">{Math.round(opera.ratings[i])}</span>
+                </li>)}
+              </ul>
+              <div className="mt-9">
+                <p className="text-xs font-bold tracking-[.14em] text-clay uppercase">FEN</p>
+                <div className="mt-2 flex gap-2">
+                  <code className="min-w-0 flex-1 truncate border border-rule bg-night px-3 py-3 font-mono text-[12px] text-clay" title={opera.fen}>{opera.fen}</code>
+                  <button type="button" className={`${primary} shrink-0 px-4`} onClick={async () => { try { await navigator.clipboard.writeText(opera.fen); setFenCopied(true); window.setTimeout(() => setFenCopied(false), 1800); } catch { setFenCopied(false); } }}>{fenCopied ? 'Copied' : 'Copy'}</button>
+                </div>
+                <a href="/analyze?explore=opera-game-morphy-1858" className="mt-5 inline-flex min-h-11 items-center gap-2 text-sm font-bold text-rose hover:underline">Replay the full game <Icon name="arrow" className="size-4" /></a>
+              </div>
             </aside>
-            <figcaption className="mt-2.5 flex min-h-[46px] items-center justify-between gap-2">
-              <span><span className="block font-editorial text-lg leading-tight">The Opera Game</span><span className="mt-1 block text-sm text-[#cdbeb2]">Paul Morphy · Paris, 1858</span></span>
-              <span className="flex shrink-0 items-center gap-0.5 text-rose">
-                <button type="button" onClick={() => setFinalMove(false)} disabled={!finalMove} aria-label="Show position before mate" className="grid size-11 place-items-center hover:bg-white/10 disabled:text-[#9a8a80]"><Icon name="left" className="size-4" /></button>
-                <span className="hidden text-sm font-bold whitespace-nowrap min-[375px]:inline" aria-live="polite">{finalMove ? '17. Rd8#' : '16… Nxb8'}</span>
-                <button type="button" onClick={() => setFinalMove(true)} disabled={finalMove} aria-label="Show the checkmating move" className="grid size-11 place-items-center hover:bg-white/10 disabled:text-[#9a8a80]"><Icon name="chevron" className="size-4" /></button>
-              </span>
-            </figcaption>
-          </figure>
-        </section>
-
-        <section className="bg-parchment text-ink" aria-labelledby="mbi-title" id="mbi">
-          <div className={`${frame} py-14 sm:py-18`}>
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <SectionLabel>The Mate Beauty Index</SectionLabel>
-                <h2 id="mbi-title" className={`${title} mt-3`}>How beauty is <em className="font-normal text-wine">scored.</em></h2>
-              </div>
-              <p className="max-w-sm leading-7 text-clay">Five qualities, one number. The same final move can be routine or unforgettable, depending on the story behind it.</p>
-            </div>
-            <ol className="mt-10 border-t-2 border-ink">
-              {dimensions.map((dimension, i) => <li key={dimension.name} className="grid grid-cols-[44px_minmax(0,1fr)] items-baseline gap-x-4 border-b border-rule py-4 sm:grid-cols-[56px_minmax(0,300px)_minmax(0,1fr)_auto] sm:gap-x-6">
-                <span className="font-editorial text-xl text-wine tabular-nums">0{i + 1}</span>
-                <h3 className="font-editorial text-[26px] leading-tight tracking-[-.03em]">{dimension.name}</h3>
-                <p className="col-start-2 mt-1 max-w-xl text-[15px] leading-6 text-clay sm:col-start-3 sm:mt-0">{dimension.description}</p>
-                <Icon name={dimension.icon} className="hidden size-6 text-wine sm:block" />
-              </li>)}
-            </ol>
           </div>
         </section>
 
-        <section className="bg-night text-paper" aria-labelledby="featured-title">
-          <div className={`${frame} py-14 sm:py-18`}>
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <p className={`${overline} flex items-center gap-2.5 text-rose`}><span className="h-px w-6 bg-current" aria-hidden="true" />From the collection</p>
-                <h2 id="featured-title" className={`${title} mt-3`}>Beautiful <em className="font-normal text-rose">games.</em></h2>
-              </div>
-              <a href="#explore" className="min-h-11 text-[15px] font-bold underline decoration-rose decoration-2 underline-offset-8 hover:text-rose">All beautiful games</a>
+        <section className={`${frame} pb-16`} aria-labelledby="library-home-title">
+          <div className="mx-auto max-w-[1080px]">
+            <div className="flex items-end justify-between gap-4">
+              <h2 id="library-home-title" className="font-editorial text-[34px] leading-tight font-semibold">From the library</h2>
+              <a href="#explore" className="inline-flex min-h-11 items-center gap-2 text-xs font-bold tracking-[.16em] text-clay uppercase hover:text-rose">Explore all <Icon name="arrow" className="size-4 text-rose" /></a>
             </div>
-            <div className="mt-10 grid gap-10 sm:grid-cols-3 sm:gap-6 lg:gap-10">
+            <div className="mt-7 grid gap-8 md:grid-cols-3 md:gap-6 lg:gap-10">
               {[...exploreGames].sort((a, b) => b.mbi - a.mbi).slice(0, 3).map((game) => <article key={game.slug} className="min-w-0">
-                <a href={`/analyze?explore=${game.slug}`} className="group block" aria-label={`Replay ${game.title}, ${game.white} vs ${game.black}, ${game.year}`}>
-                  <span className="relative block bg-[#342927] p-2.5">
-                    <Board fen={game.finalFen} label={`${game.title} final position`} />
-                    <span className="absolute top-4 left-4 bg-night px-2.5 py-1 text-xs font-bold tracking-[.1em] uppercase">{game.pattern}</span>
-                  </span>
-                  <span className="mt-4 flex items-start justify-between gap-3 border-b border-white/15 pb-4">
-                    <span className="min-w-0">
-                      <span className="block font-editorial text-[26px] leading-tight tracking-[-.03em] group-hover:text-rose">{game.title}</span>
-                      <span className="mt-1.5 block text-sm text-[#cdbeb2]">{game.white} · {game.site}, {game.year}</span>
-                    </span>
-                    <span className="shrink-0 text-right"><span className="font-editorial text-4xl leading-none text-rose">{game.mbi}</span>
-                    <span className="mt-1 block text-xs font-bold tracking-[.12em] text-[#c3afa2] uppercase">MBI</span></span>
+                <a href={`/analyze?explore=${game.slug}`} className="group grid grid-cols-[112px_minmax(0,1fr)] gap-4 sm:grid-cols-[132px_minmax(0,1fr)] md:grid-cols-1 lg:grid-cols-[132px_minmax(0,1fr)]" aria-label={`View analysis of ${game.title}, MBI ${game.mbi}`}>
+                  <span className="block border border-rule shadow-[0_10px_28px_rgba(0,0,0,.2)]"><Board fen={game.finalFen} label={`${game.title} final position`} /></span>
+                  <span className="min-w-0 py-1">
+                    <span className="block text-[17px] leading-snug font-semibold group-hover:text-rose">{game.title}</span>
+                    <span className="mt-2 block text-sm leading-6 text-clay">{game.white} · {game.year}. {game.pattern}, MBI {game.mbi}.</span>
+                    <span className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-rose">View analysis <Icon name="arrow" className="size-4 transition-transform group-hover:translate-x-1" /></span>
                   </span>
                 </a>
               </article>)}
             </div>
-          </div>
-        </section>
-
-        <section className="bg-parchment text-ink" aria-labelledby="home-leaderboard-title">
-          <div className={`${frame} grid gap-8 py-14 sm:py-18 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:gap-16`}>
-            <div>
-              <SectionLabel>The leaderboard</SectionLabel>
-              <h2 id="home-leaderboard-title" className={`${title} mt-3`}>Whose mate is<br className="hidden lg:block" /> most <em className="font-normal text-wine">beautiful?</em></h2>
-              <p className="mt-5 max-w-md leading-7 text-clay">One entry per account, ranked by each player's single most beautiful published mate.</p>
-              <a href="#leaderboard" className="mt-6 inline-flex min-h-11 items-center gap-2 text-[15px] font-bold text-wine underline decoration-2 underline-offset-8 hover:text-ink">See the full leaderboard <Icon name="arrow" className="size-4" /></a>
-            </div>
-            <LeaderboardTeaser onJoin={() => openAccount(name ? 'profile' : 'signup')} />
-          </div>
-        </section>
-
-        <section className="bg-wine text-paper" aria-labelledby="join-title">
-          <div className={`${frame} relative isolate overflow-hidden py-14 sm:py-18`}>
-            <svg aria-hidden="true" viewBox="0 0 260 260" className="pointer-events-none absolute -right-11 -bottom-30 -z-10 hidden w-[470px] text-white/15 sm:block" fill="none" stroke="currentColor" strokeWidth=".5"><path d="M130 3 257 130 130 257 3 130 130 3Zm0 18 109 109-109 109L21 130 130 21Zm0 22 87 87-87 87-87-87 87-87Zm0 21 66 66-66 66-66-66 66-66Z"/><path d="M130 3v254M3 130h254M65 65l130 130M195 65 65 195"/><circle cx="130" cy="130" r="105"/><circle cx="130" cy="130" r="55"/></svg>
-            <p className={`${overline} text-[#f5cbd1]`}>Your move</p>
-            <h2 id="join-title" className={`${title} mt-4`}>How beautiful is<br className="hidden sm:block" /> <em className="font-normal">your mate?</em></h2>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <button type="button" className={`${control} min-h-13 bg-parchment px-7 text-[15px] text-wine hover:bg-paper`} onClick={() => openAccount(name ? 'profile' : 'signup')}>{name ? 'Open your account' : 'Import your games'} <Icon name="arrow" className="size-4" /></button>
-              <a href="/analyze" className={`${control} min-h-13 border border-white/40 px-7 text-[15px] hover:border-paper`}>Analyze a mate</a>
+            <div className="mt-14 border-t border-rule pt-10 text-center">
+              <h2 className="font-editorial text-[32px] leading-tight font-semibold">Your best mate is already in your games.</h2>
+              <p className="mx-auto mt-3 max-w-lg leading-7 text-clay">Import from Chess.com or Lichess, publish your most beautiful finish, and rank by account.</p>
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <button type="button" onClick={() => openAccount(name ? 'profile' : 'signup')} className={`${primary} min-h-12 px-6`}>{name ? 'Open your account' : 'Import your games'} <Icon name="arrow" className="size-4" /></button>
+                <a href="#leaderboard" className={`${secondary} min-h-12 px-6`}>See the leaderboard</a>
+              </div>
             </div>
           </div>
         </section>
@@ -988,7 +964,7 @@ export default function App() {
         </>}
       </main>
     </div>
-    <footer className="bg-night text-paper"><div className={`${frame} flex flex-wrap items-center justify-between gap-4 py-7`}><Brand /><p className="text-sm text-[#d3c7bd]">A journal for the art of checkmate.</p>
+    <footer data-theme={theme} className="border-t border-rule bg-night text-paper"><div className={`${frame} flex flex-wrap items-center justify-between gap-4 py-7`}><Brand /><p className="text-sm text-clay">A journal for the art of checkmate.</p>
       <nav aria-label="Footer" className="flex flex-wrap gap-4 text-sm font-bold">
         <a href="https://www.instagram.com/rateumate" target="_blank" rel="noreferrer" className="flex min-h-11 items-center hover:text-rose">Instagram @rateumate</a>
         <a href="/privacy.html" className="flex min-h-11 items-center hover:text-rose">Privacy</a>
@@ -1034,7 +1010,8 @@ export default function App() {
                 {Object.entries(account.ratings).length > 0 && <> · {Object.entries(account.ratings).map(([kind, value]) => `${kind} ${value.rating}`).join(' · ')}</>}
               </p>
               {!account.verified && account.verification_code && <p className="mt-2 text-sm leading-6">Import works now, unverified. When you want to publish mates or compete, verify ownership: put this code in the <strong>location</strong> field of your Chess.com profile: <code className="bg-parchment px-2 py-1 font-bold text-wine">{account.verification_code}</code> then press Verify. Chess.com data can refresh with a delay, so verification may need a later retry.</p>}
-              <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="flex min-h-11 w-full items-center justify-between border-b border-white/10">Theme<span className="font-bold text-rose">{theme === 'dark' ? 'Dark' : 'Light'}</span></button>
+          <div className="mt-3 flex flex-wrap gap-2">
                 {!account.verified && <button type="button" disabled={accountBusy !== ''} className={primary} onClick={() => void accountAction('chesscom-verify', async () => {
                   await apiCall('/api/accounts/chesscom/verify', authToken, { method: 'POST' });
                   return 'Chess.com account verified. Now import your mates.';
@@ -1064,7 +1041,8 @@ export default function App() {
               <p className="mt-2 text-sm leading-6 text-clay"><strong className="text-ink">{account.username}</strong> · verified
                 {Object.entries(account.ratings).length > 0 && <> · {Object.entries(account.ratings).map(([kind, value]) => `${kind} ${value.rating}`).join(' · ')}</>}
               </p>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="flex min-h-11 w-full items-center justify-between border-b border-white/10">Theme<span className="font-bold text-rose">{theme === 'dark' ? 'Dark' : 'Light'}</span></button>
+          <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" disabled={accountBusy !== ''} className={primary} onClick={() => void accountAction('lichess-import', async () => {
                   const result = await apiCall<{ imported: number; duplicates: number; scanned: number; best_mate: ImportedMate | null }>('/api/accounts/lichess/import', authToken, { method: 'POST' });
                   return importResultNote(result, 'Lichess');
