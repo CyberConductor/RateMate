@@ -5,9 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Terms · RateUrMate</title>
 <meta name="description" content="RateUrMate terms of use." />
-<style>body{font-family:Georgia,serif;background:#f7f3eb;color:#22201e;max-width:720px;margin:0 auto;padding:48px 24px;line-height:1.7}h1{font-size:40px}h2{font-size:24px;margin-top:36px}a{color:#792c3e}</style>
+<style>
+:root{--bg:#161313;--ink:#f3ead9;--muted:#b3a294;--rule:#3b3330;--wine:#d98a97;color-scheme:dark}
+html[data-theme=light]{--bg:#f1e4c8;--ink:#241b16;--muted:#6d5b4c;--rule:#d8c49c;--wine:#722639;color-scheme:light}
+*{box-sizing:border-box}body{font-family:Georgia,'Times New Roman',serif;background:var(--bg);color:var(--ink);max-width:760px;margin:0 auto;padding:40px 24px 72px;line-height:1.75}
+header{display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid var(--rule);padding-bottom:22px;margin-bottom:42px}
+.brand{font-size:27px;font-weight:600;color:var(--ink);text-decoration:none;letter-spacing:-.02em}.back{font-family:Arial,sans-serif;font-size:14px;font-weight:700}
+h1{font-size:clamp(42px,7vw,64px);line-height:1.05;letter-spacing:-.04em;margin:0 0 14px}h2{font-size:27px;line-height:1.2;margin:38px 0 10px}p{font-size:17px}em{color:var(--muted)}a{color:var(--wine)}a:hover{text-decoration-thickness:2px}
+@media(max-width:560px){body{padding:28px 20px 56px}header{align-items:flex-start;flex-direction:column}}
+</style>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('rateurmate-theme')==='light'?'light':'dark'}catch(e){document.documentElement.dataset.theme='dark'}</script>
 </head>
 <body>
+<header><a class="brand" href="/">RateUrMate</a><a class="back" href="/">Back to RateUrMate</a></header>
 <h1>Terms</h1>
 <p><em>Last updated: December 2026</em></p>
 <p>RateUrMate is a chess appreciation project. Mate Beauty Index scores are heuristic estimates for discussion and learning, not official ratings and not engine evaluations.</p>

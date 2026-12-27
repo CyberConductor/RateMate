@@ -31,8 +31,8 @@ export function Board({ fen, marks = [], coordinates = false, label, flip = fals
       const square = tag >= 0 ? 'bg-(--board-mark)' : light ? 'bg-(--board-light)' : 'bg-(--board-dark)';
       return <div aria-hidden="true" key={display} className={`relative flex min-w-0 items-center justify-center ${square}`}>
         {squares[index] && <Piece piece={squares[index]} className="size-[92%] drop-shadow-[0_1px_0_#42271c55]" />}
-        {coordinates && display % 8 === 0 && <span className="absolute top-[2px] left-[3px] text-xs leading-none font-bold text-[#382922]">{rank}</span>}
-        {coordinates && display >= 56 && <span className="absolute right-[3px] bottom-[2px] text-xs leading-none font-bold text-[#382922]">{files[col]}</span>}
+        {coordinates && display % 8 === 0 && <span className={`absolute top-[2px] left-[3px] text-xs leading-none font-bold ${light ? 'text-[#382922]' : 'text-[#f3ead9]'}`}>{rank}</span>}
+        {coordinates && display >= 56 && <span className={`absolute right-[3px] bottom-[2px] text-xs leading-none font-bold ${light ? 'text-[#382922]' : 'text-[#f3ead9]'}`}>{files[col]}</span>}
       </div>;
     })}
   </div>;
@@ -240,8 +240,8 @@ export function InteractiveBoard({
             {target && target.capture && (
               <span aria-hidden="true" className="pointer-events-none absolute inset-[3%] rounded-full border-[5px] border-wine/60" />
             )}
-            {display % 8 === 0 && <span aria-hidden="true" className="pointer-events-none absolute top-[2px] left-[3px] text-xs leading-none font-bold text-[#382922]">{8 - row}</span>}
-            {display >= 56 && <span aria-hidden="true" className="pointer-events-none absolute right-[3px] bottom-[2px] text-xs leading-none font-bold text-[#382922]">{files[col]}</span>}
+            {display % 8 === 0 && <span aria-hidden="true" className={`pointer-events-none absolute top-[2px] left-[3px] text-xs leading-none font-bold ${light ? 'text-[#382922]' : 'text-[#f3ead9]'}`}>{8 - row}</span>}
+            {display >= 56 && <span aria-hidden="true" className={`pointer-events-none absolute right-[3px] bottom-[2px] text-xs leading-none font-bold ${light ? 'text-[#382922]' : 'text-[#f3ead9]'}`}>{files[col]}</span>}
           </button>
         );
       })}
@@ -279,7 +279,7 @@ export function InteractiveBoard({
 
       {promotion && (
         <div className="absolute inset-0 z-30 grid place-items-center bg-night/55 p-4" role="dialog" aria-label="Choose promotion piece">
-          <div className="border border-rule bg-[#f6efe0] p-4 shadow-[0_18px_40px_#21181166]">
+          <div className="border border-rule bg-panel p-4 shadow-[0_18px_40px_#21181166]">
             <p className="text-center text-sm font-bold tracking-[.14em] text-wine uppercase">Promote to</p>
             <div className="mt-3 flex gap-2">
               {['q', 'r', 'b', 'n'].map((kind) => {
@@ -289,7 +289,7 @@ export function InteractiveBoard({
                     key={kind}
                     type="button"
                     aria-label={`Promote to ${kind === 'q' ? 'queen' : kind === 'r' ? 'rook' : kind === 'b' ? 'bishop' : 'knight'}`}
-                    className="grid size-16 place-items-center border border-rule bg-[#fbf6ea] transition-colors hover:border-wine hover:bg-[#e9dcc3] sm:size-20"
+                    className="grid size-16 place-items-center border border-rule bg-field transition-colors hover:border-wine hover:bg-hover sm:size-20"
                     onClick={() => {
                       const pending = promotion;
                       setPromotion(null);

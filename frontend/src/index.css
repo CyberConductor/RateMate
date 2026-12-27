@@ -14,6 +14,13 @@
   --color-clay: #63564d;
   --color-rule: #c6b28c;
   --color-bronze: #9a7b4f;
+  --color-panel: #f6efe0;
+  --color-field: #fbf6ea;
+  --color-hover: #e9dcc3;
+  --color-frame: #342927;
+  --color-onwine: #f7ecd2;
+  --color-eval-light: #f3e9d2;
+  --color-eval-dark: #272223;
   --animate-rise: rise 0.65s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 
   @keyframes rise {
@@ -81,11 +88,18 @@
   --color-paper: #f3ead9;
   --color-parchment: #1d1917;
   --color-ivory: #26201d;
-  --color-wine: #7c2d40;
+  --color-wine: #9b4258;
   --color-rose: #d98a97;
   --color-clay: #b3a294;
   --color-rule: #3b3330;
   --color-bronze: #b08d57;
+  --color-panel: #211c1a;
+  --color-field: #171414;
+  --color-hover: #2c2522;
+  --color-frame: #2a2422;
+  --color-onwine: #f7ecd2;
+  --color-eval-light: #e8dcc4;
+  --color-eval-dark: #100e0e;
   --board-light: #8d8882;
   --board-dark: #454140;
   --board-mark: #a85a66;
@@ -103,6 +117,13 @@
   --color-clay: #6d5b4c;
   --color-rule: #d8c49c;
   --color-bronze: #9a7b4f;
+  --color-panel: #f8eed6;
+  --color-field: #fff8e8;
+  --color-hover: #eadbbd;
+  --color-frame: #4a382f;
+  --color-onwine: #f7ecd2;
+  --color-eval-light: #f8eed6;
+  --color-eval-dark: #342927;
   --board-light: #ecd9b4;
   --board-dark: #a87f63;
   --board-mark: #b96e77;
@@ -112,3 +133,17 @@
 [data-theme] {
   background: var(--color-night);
 }
+
+/* Every screen uses the same controls in both themes. */
+[data-theme] input,
+[data-theme] select,
+[data-theme] textarea {
+  background-color: var(--color-field);
+  color: var(--color-ink);
+  border-color: var(--color-rule);
+}
+[data-theme] input::placeholder,
+[data-theme] textarea::placeholder { color: var(--color-clay); opacity: .82; }
+[data-theme] dialog { color-scheme: inherit; }
+[data-theme] input.bg-transparent { background-color: transparent; }
+[data-theme] input[type='checkbox'], [data-theme] input[type='range'] { accent-color: var(--color-wine); }

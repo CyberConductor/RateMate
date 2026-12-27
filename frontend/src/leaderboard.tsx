@@ -30,7 +30,7 @@ type LeaderboardPlayer = {
 type Tab = 'accounts' | 'mates' | 'players' | 'studies' | 'favorites';
 
 const control = 'inline-flex min-h-11 items-center justify-center gap-2 px-4 py-2 text-sm font-bold transition-colors';
-const primary = `${control} bg-wine text-white hover:bg-[#622233]`;
+const primary = `${control} bg-wine text-onwine hover:bg-[#622233]`;
 
 function mateToPosition(mate: LeaderboardMate): Position {
   return {
@@ -78,7 +78,7 @@ function MateRow({ rank, mate, showPlayer, publishedCount, onOpen }: {
         aria-label={`Rank ${rank}: ${mate.display_name}, ${Math.round(mate.mbi)} MBI. View the mate.`}
       >
         <span className="font-editorial text-2xl text-clay tabular-nums">{rank}</span>
-        <span className="block border border-[#6c554a]">
+        <span className="block border border-frame">
           <Board fen={mate.final_fen} label={`${mate.display_name}'s final mating position`} />
         </span>
         <span className="min-w-0">
@@ -198,15 +198,9 @@ export default function Leaderboard({ apiBase, studies, favorites, onOpen, onJoi
   );
 
   return (
-    <div className="min-w-0 border-t-2 border-wine bg-[#f6efe0] p-4 shadow-[0_10px_28px_#4a34201f] sm:p-6">
+    <div className="min-w-0 border-t-2 border-wine bg-panel p-4 shadow-[0_10px_28px_#4a34201f] sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-sm font-bold tracking-[.17em] text-wine uppercase">The leaderboard</p>
-          <h3 className="mt-1 font-editorial text-3xl leading-tight sm:text-4xl">
-            The most beautiful mate, <em className="font-normal text-wine">by account.</em>
-          </h3>
-        </div>
-        <p className="max-w-xs text-sm leading-6 text-clay">
+        <p className="max-w-xl text-sm leading-6 text-clay">
           One entry per account: each player's single most beautiful published
           mate, ranked by MBI. Imported mates stay private until published.
         </p>

@@ -12,7 +12,7 @@ const frame = 'mx-auto w-full max-w-[1440px] px-6 sm:px-10 lg:px-14 xl:px-[72px]
 const overline = 'text-sm font-bold uppercase tracking-[.17em]';
 const title = 'font-editorial text-[clamp(2.45rem,5vw,4.15rem)] leading-[1.08] tracking-[-.047em]';
 const control = 'inline-flex min-h-11 items-center justify-center gap-2.5 px-5 py-2.5 text-sm font-bold transition-colors';
-const primary = `${control} bg-wine text-white hover:bg-[#622233]`;
+const primary = `${control} bg-wine text-onwine hover:bg-[#622233]`;
 const secondary = `${control} border border-rule hover:border-wine hover:text-wine`;
 
 const iconPaths: Record<string, ReactNode> = {
@@ -64,7 +64,7 @@ function Breakdown({ position }: { position: Position }) {
 function PositionCard({ position, onOpen }: { position: Position; onOpen: () => void }) {
   return <article className="min-w-0">
     <button type="button" onClick={onOpen} aria-label={`View ${position.title}`} className="group block w-full text-left">
-      <div className="relative bg-[#342927] p-2.5 sm:p-3">
+      <div className="relative bg-frame p-2.5 sm:p-3">
         <Board fen={position.fen} marks={position.marks} label={`${position.title} final position`} />
         <span className="absolute top-4 left-4 bg-night px-2.5 py-1 text-xs font-bold uppercase tracking-[.1em] text-paper">{position.pattern}</span>
       </div>
@@ -188,7 +188,7 @@ function MateActions({ mate, busy, onTogglePublish, onBreakdown }: {
       )}
     </div>
     <p className="mt-2 text-sm leading-6 text-clay">
-      <span className={`mr-2 px-2 py-0.5 text-xs font-bold tracking-[.1em] uppercase ${published ? 'bg-wine text-paper' : 'border border-rule text-clay'}`}>
+      <span className={`mr-2 px-2 py-0.5 text-xs font-bold tracking-[.1em] uppercase ${published ? 'bg-wine text-onwine' : 'border border-rule text-clay'}`}>
         {published ? 'Published' : 'Private'}
       </span>
       {published
@@ -723,7 +723,7 @@ export default function App() {
 
   return <>
     <div data-theme={theme} className="min-h-screen bg-night text-paper transition-colors" id="home">
-      <header className="relative z-10 border-b border-white/12">
+      <header className="relative z-10 border-b border-rule">
         <div className={`${frame} relative flex min-h-[72px] items-center justify-between gap-5`}>
           <Brand />
           <nav aria-label="Main navigation" className="absolute left-1/2 hidden -translate-x-1/2 items-stretch gap-10 lg:flex">
@@ -737,16 +737,16 @@ export default function App() {
               </button>
               <span className={theme === 'dark' ? 'font-bold' : 'text-clay'}>Dark</span>
             </div>
-            {name ? <button type="button" onClick={() => openAccount('profile')} className={`${control} max-w-[180px] truncate border border-white/25 hover:border-rose`}>{name}</button> : <>
+            {name ? <button type="button" onClick={() => openAccount('profile')} className={`${control} max-w-[180px] truncate border border-rule hover:border-rose`}>{name}</button> : <>
               <button type="button" onClick={() => openAccount('login')} className={`${control} px-3 hover:text-rose`}>Log in</button>
               <button type="button" onClick={() => openAccount('signup')} className={`${primary} border border-[#a85768]`}>Sign up <Icon name="arrow" className="size-4" /></button>
             </>}
           </div>
-          <button type="button" className="grid size-11 place-items-center border border-white/25 lg:hidden" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} aria-controls="mobile-menu" onClick={() => setMenu(!menu)}><Icon name={menu ? 'close' : 'menu'} /></button>
+          <button type="button" className="grid size-11 place-items-center border border-rule lg:hidden" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} aria-controls="mobile-menu" onClick={() => setMenu(!menu)}><Icon name={menu ? 'close' : 'menu'} /></button>
         </div>
-        {menu && <nav id="mobile-menu" aria-label="Mobile navigation" className={`${frame} absolute left-1/2 w-full -translate-x-1/2 border-b border-white/20 bg-night pb-4 lg:hidden`}>
-          {links.map(([id, label]) => <a key={id} href={id === 'analyze' ? '/analyze' : id === 'home' && isAnalyzerPage ? '/' : `#${id}`} aria-current={active === id ? 'page' : undefined} onClick={() => setMenu(false)} className="flex min-h-11 items-center border-b border-white/10 hover:text-rose">{label}</a>)}
-          <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="flex min-h-11 w-full items-center justify-between border-b border-white/10">Theme<span className="font-bold text-rose">{theme === 'dark' ? 'Dark' : 'Light'}</span></button>
+        {menu && <nav id="mobile-menu" aria-label="Mobile navigation" className={`${frame} absolute left-1/2 w-full -translate-x-1/2 border-b border-rule bg-night pb-4 lg:hidden`}>
+          {links.map(([id, label]) => <a key={id} href={id === 'analyze' ? '/analyze' : id === 'home' && isAnalyzerPage ? '/' : `#${id}`} aria-current={active === id ? 'page' : undefined} onClick={() => setMenu(false)} className="flex min-h-11 items-center border-b border-rule hover:text-rose">{label}</a>)}
+          <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="flex min-h-11 w-full items-center justify-between border-b border-rule">Theme<span className="font-bold text-rose">{theme === 'dark' ? 'Dark' : 'Light'}</span></button>
           <div className="mt-3 flex flex-wrap gap-2">{name ? <button onClick={() => openAccount('profile')} className={primary}>Your account</button> : <><button onClick={() => openAccount('login')} className={control}>Log in</button><button onClick={() => openAccount('signup')} className={primary}>Sign up</button></>}</div>
         </nav>}
       </header>
@@ -836,25 +836,25 @@ export default function App() {
             <div className="mt-6 flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
               <p className="max-w-md leading-7 text-clay">Legendary checkmate games in full, from Legal in 1750 to Fischer in 1956. Open one to replay every move, branch into your own variation, and play the mating finish yourself.</p>
               <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-                <label className="flex min-h-11 flex-auto items-center gap-2 border border-[#a69a8d] px-3 text-sm sm:flex-none"><Icon name="search" className="size-4 shrink-0" /><span className="sr-only">Search beautiful games</span><input type="search" value={gameQuery} onChange={(event) => setGameQuery(event.target.value)} placeholder="Player, title, place" className="min-w-0 w-full bg-transparent sm:w-40" /></label>
-                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by pattern</span><select className="w-full bg-parchment" value={gamePattern} onChange={(event) => setGamePattern(event.target.value)}>{gamePatterns.map((pattern) => <option key={pattern}>{pattern}</option>)}</select></label>
-                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by era</span><select className="w-full bg-parchment" value={gameEra} onChange={(event) => setGameEra(event.target.value)}>{['All eras', 'Before 1900', '1900 to 1949', '1950 and later'].map((era) => <option key={era}>{era}</option>)}</select></label>
-                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by score</span><select className="w-full bg-parchment" value={gameScore} onChange={(event) => setGameScore(event.target.value)}>{['All scores', '80 and above', '70 to 79', 'Below 70'].map((range) => <option key={range}>{range}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center gap-2 border border-rule px-3 text-sm sm:flex-none"><Icon name="search" className="size-4 shrink-0" /><span className="sr-only">Search beautiful games</span><input type="search" value={gameQuery} onChange={(event) => setGameQuery(event.target.value)} placeholder="Player, title, place" className="min-w-0 w-full bg-transparent sm:w-40" /></label>
+                <label className="flex min-h-11 flex-auto items-center border border-rule px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by pattern</span><select className="w-full bg-parchment" value={gamePattern} onChange={(event) => setGamePattern(event.target.value)}>{gamePatterns.map((pattern) => <option key={pattern}>{pattern}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center border border-rule px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by era</span><select className="w-full bg-parchment" value={gameEra} onChange={(event) => setGameEra(event.target.value)}>{['All eras', 'Before 1900', '1900 to 1949', '1950 and later'].map((era) => <option key={era}>{era}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center border border-rule px-3 text-sm sm:flex-none"><span className="sr-only">Filter games by score</span><select className="w-full bg-parchment" value={gameScore} onChange={(event) => setGameScore(event.target.value)}>{['All scores', '80 and above', '70 to 79', 'Below 70'].map((range) => <option key={range}>{range}</option>)}</select></label>
               </div>
             </div>
             <p role="status" className="mt-4 text-sm text-clay">{filteredGames.length} {filteredGames.length === 1 ? 'game' : 'games'}</p>
             {filteredGames.length === 0 ? <p className="py-8">No games match. Try a different player, pattern or era.</p> : (
               <ul className="mt-2 grid gap-x-10 gap-y-8 md:grid-cols-2">
                 {filteredGames.map((game) => <li key={game.slug}>
-                  <a href={`/analyze?explore=${game.slug}`} className="group grid grid-cols-[minmax(0,150px)_1fr] gap-4 border-b border-rule pb-6 sm:grid-cols-[minmax(0,190px)_1fr] sm:gap-5" aria-label={`Replay ${game.title}, ${game.white} vs ${game.black}, ${game.year}`}>
-                    <span className="relative block self-start bg-[#342927] p-2">
+                  <a href={`/analyze?explore=${game.slug}`} className="group grid grid-cols-[112px_minmax(0,1fr)] gap-4 border-b border-rule pb-6 sm:grid-cols-[minmax(0,190px)_1fr] sm:gap-5" aria-label={`Replay ${game.title}, ${game.white} vs ${game.black}, ${game.year}`}>
+                    <span className="relative block self-start bg-frame p-2">
                       <Board fen={game.finalFen} label={`${game.title} final position`} />
                       <span className="absolute top-3.5 left-3.5 bg-night px-2 py-0.5 text-[11px] font-bold tracking-[.1em] text-paper uppercase">{game.pattern}</span>
                     </span>
                     <span className="min-w-0">
                       <span className="flex items-start justify-between gap-3">
-                        <span className="font-editorial text-[26px] leading-tight tracking-[-.03em] group-hover:text-wine">{game.title}</span>
-                        <span className="inline-flex shrink-0 items-baseline gap-1.5 text-wine"><span className="font-editorial text-3xl leading-none">{game.mbi}</span><span className="text-xs font-bold tracking-[.12em]">MBI</span></span>
+                        <span className="min-w-0 font-editorial text-[24px] leading-tight tracking-[-.03em] break-words group-hover:text-wine sm:text-[26px]">{game.title}</span>
+                        <span className="inline-flex shrink-0 items-baseline gap-1.5 text-wine"><span className="font-editorial text-2xl leading-none sm:text-3xl">{game.mbi}</span><span className="text-xs font-bold tracking-[.12em]">MBI</span></span>
                       </span>
                       <span className="mt-1 block text-sm font-bold">{game.white} vs {game.black}</span>
                       <span className="mt-0.5 block text-sm text-clay">{game.site}, {game.year} · {game.matingMove}</span>
@@ -870,16 +870,16 @@ export default function App() {
             <div className="mt-6 flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
               <p className="max-w-md leading-7 text-clay">Browse 51 verified finishes, from legendary games to plain mates, every score computed by the MBI engine. Open a position to see what makes it work.</p>
               <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-                <label className="flex min-h-11 flex-auto items-center gap-2 border border-[#a69a8d] px-3 text-sm sm:flex-none"><Icon name="search" className="size-4 shrink-0" /><span className="sr-only">Search library</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search positions" className="min-w-0 w-full bg-transparent sm:w-34" /></label>
-                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter by pattern</span><select className="w-full bg-parchment" value={filter} onChange={(event) => setFilter(event.target.value)}>{patterns.map((pattern) => <option key={pattern}>{pattern}</option>)}</select></label>
-                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Filter by score</span><select className="w-full bg-parchment" value={scoreRange} onChange={(event) => setScoreRange(event.target.value)}>{['All scores', '80 and above', '60 to 79', 'Below 60'].map((range) => <option key={range}>{range}</option>)}</select></label>
-                <label className="flex min-h-11 flex-auto items-center border border-[#a69a8d] px-3 text-sm sm:flex-none"><span className="sr-only">Sort positions</span><select className="w-full bg-parchment" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="score-desc">Highest MBI</option><option value="score-asc">Lowest MBI</option><option value="title">Name A to Z</option></select></label>
+                <label className="flex min-h-11 flex-auto items-center gap-2 border border-rule px-3 text-sm sm:flex-none"><Icon name="search" className="size-4 shrink-0" /><span className="sr-only">Search library</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search positions" className="min-w-0 w-full bg-transparent sm:w-34" /></label>
+                <label className="flex min-h-11 flex-auto items-center border border-rule px-3 text-sm sm:flex-none"><span className="sr-only">Filter by pattern</span><select className="w-full bg-parchment" value={filter} onChange={(event) => setFilter(event.target.value)}>{patterns.map((pattern) => <option key={pattern}>{pattern}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center border border-rule px-3 text-sm sm:flex-none"><span className="sr-only">Filter by score</span><select className="w-full bg-parchment" value={scoreRange} onChange={(event) => setScoreRange(event.target.value)}>{['All scores', '80 and above', '60 to 79', 'Below 60'].map((range) => <option key={range}>{range}</option>)}</select></label>
+                <label className="flex min-h-11 flex-auto items-center border border-rule px-3 text-sm sm:flex-none"><span className="sr-only">Sort positions</span><select className="w-full bg-parchment" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="score-desc">Highest MBI</option><option value="score-asc">Lowest MBI</option><option value="title">Name A to Z</option></select></label>
               </div>
             </div>
             <p role="status" className="mt-4 text-sm text-clay">{filtered.length} {filtered.length === 1 ? 'position' : 'positions'}</p>
             {filtered.length === 0 ? <p className="py-8">No positions match. Try a different search or pattern.</p> : <ul className="mt-2 grid gap-x-10 md:grid-cols-2">{filtered.map((position) => <li key={position.id}>
               <button type="button" onClick={() => setSelected(position)} className="group flex min-h-[88px] w-full items-center gap-3 border-b border-rule py-3 text-left sm:gap-4">
-                <span className="block w-14 shrink-0 border border-[#6c554a]"><Board fen={position.fen} marks={position.marks} label={`${position.title} thumbnail`} /></span>
+                <span className="block w-14 shrink-0 border border-frame"><Board fen={position.fen} marks={position.marks} label={`${position.title} thumbnail`} /></span>
                 <span className="min-w-0 grow"><span className="block font-editorial text-xl leading-tight group-hover:text-wine">{position.title}</span><span className="mt-1 block text-sm text-clay">{position.pattern}{position.move ? ` · ${position.move}` : ''}</span></span>
                 <Score position={position} /><Icon name="chevron" className="size-4 shrink-0 text-wine" />
               </button>
@@ -900,10 +900,10 @@ export default function App() {
             </div>
           </div>
           <div className={`${frame} pb-15 sm:pb-20`}>
-            <div className="mb-8 border-t-2 border-wine bg-[#e7d9b8] p-4 shadow-[0_10px_28px_#4a34201f] sm:p-6">
+            <div className="mb-8 border-t-2 border-wine bg-panel p-4 shadow-[0_10px_28px_#4a34201f] sm:p-6">
               <p className={`${overline} text-wine`}>Mate of the day</p>
               <div className="mt-3 grid gap-6 sm:grid-cols-[minmax(0,320px)_1fr] sm:items-center">
-                <div className="bg-[#342927] p-2"><Board fen={mateOfDay.fen} marks={mateOfDay.marks} label={`${mateOfDay.title} final position`} /></div>
+                <div className="bg-frame p-2"><Board fen={mateOfDay.fen} marks={mateOfDay.marks} label={`${mateOfDay.title} final position`} /></div>
                 <div>
                   <h3 className="font-editorial text-3xl">{mateOfDay.title}</h3>
                   <p className="mt-1 text-sm text-clay">{mateOfDay.credit} · {mateOfDay.pattern}{mateOfDay.move ? ` · ${mateOfDay.move}` : ''}</p>
@@ -919,7 +919,7 @@ export default function App() {
                 </div>
               </div>
             </div>
-            <div className="border-t-2 border-wine bg-[#e7d9b8] p-4 shadow-[0_10px_28px_#4a34201f] sm:p-6">
+            <div className="border-t-2 border-wine bg-panel p-4 shadow-[0_10px_28px_#4a34201f] sm:p-6">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className={`${overline} text-wine`}>Teach the index</p>
@@ -931,7 +931,7 @@ export default function App() {
               <div className="mt-5 grid gap-5 sm:grid-cols-2">
                 {[pairA, pairB].map((position) => (
                   <article key={position.id} className="border border-rule p-3">
-                    <div className="bg-[#342927] p-2"><Board fen={position.fen} marks={position.marks} label={`${position.title} final position`} /></div>
+                    <div className="bg-frame p-2"><Board fen={position.fen} marks={position.marks} label={`${position.title} final position`} /></div>
                     <div className="mt-3 flex items-start justify-between gap-3">
                       <div><h4 className="font-editorial text-xl leading-tight">{position.title}</h4><p className="mt-1 text-sm text-clay">{position.pattern} · Engine MBI {scoreOf(position)}</p></div>
                       <span className="text-sm font-bold text-wine">{votes[position.id] ?? 0} votes</span>
@@ -973,7 +973,7 @@ export default function App() {
 
     {selected && <Dialog title={selected.title} onClose={() => setSelected(null)}>
       <div className="grid gap-5 sm:grid-cols-2 sm:items-start">
-        <div className="border border-[#6c554a] bg-[#342927] p-2"><Board fen={selected.fen} marks={selected.marks} coordinates label={`${selected.title}, final position`} /></div>
+        <div className="border border-frame bg-frame p-2"><Board fen={selected.fen} marks={selected.marks} coordinates label={`${selected.title}, final position`} /></div>
         <div><p className="text-sm text-clay">{selected.credit}{selected.move ? ` · ${selected.move}` : ''}</p><div className="my-3"><Score position={selected} /></div><p className="mb-4 text-sm leading-6 text-clay">{selected.note}</p><Breakdown position={selected} /></div>
       </div>
       <div className="mt-5 flex flex-wrap gap-3"><a href={`/analyze?fen=${encodeURIComponent(selected.fen)}`} className={primary}>Open in analyzer <Icon name="arrow" className="size-4" /></a><button type="button" aria-pressed={liked.includes(selected.id)} className={secondary} onClick={() => setLiked((current) => current.includes(selected.id) ? current.filter((id) => id !== selected.id) : [...current, selected.id])}><Icon name="heart" className={`size-4 ${liked.includes(selected.id) ? 'fill-wine text-wine' : ''}`} /> {liked.includes(selected.id) ? 'Favorited' : 'Add to favorites'}</button><button type="button" className={secondary} onClick={() => sharePosition(selected)}>Share</button></div>
@@ -1001,7 +1001,7 @@ export default function App() {
                 return 'Chess.com linked. You can import your mates now. To verify ownership later, put the code shown below in the location field of your Chess.com profile and press Verify.';
               }); }}>
                 <label className="sr-only" htmlFor="chesscom-username">Chess.com username</label>
-                <input id="chesscom-username" value={chesscomName} onChange={(event) => setChesscomName(event.target.value)} required maxLength={40} placeholder="Chess.com username" className="min-h-11 flex-auto border border-[#a69a8d] bg-[#f1e7d0] px-3" />
+                <input id="chesscom-username" value={chesscomName} onChange={(event) => setChesscomName(event.target.value)} required maxLength={40} placeholder="Chess.com username" className="min-h-11 flex-auto border border-rule bg-field px-3" />
                 <button type="submit" disabled={accountBusy !== ''} className={primary}>{accountBusy === 'chesscom-link' ? 'Linking...' : 'Link Chess.com'}</button>
               </form>
             </>;
@@ -1010,7 +1010,6 @@ export default function App() {
                 {Object.entries(account.ratings).length > 0 && <> · {Object.entries(account.ratings).map(([kind, value]) => `${kind} ${value.rating}`).join(' · ')}</>}
               </p>
               {!account.verified && account.verification_code && <p className="mt-2 text-sm leading-6">Import works now, unverified. When you want to publish mates or compete, verify ownership: put this code in the <strong>location</strong> field of your Chess.com profile: <code className="bg-parchment px-2 py-1 font-bold text-wine">{account.verification_code}</code> then press Verify. Chess.com data can refresh with a delay, so verification may need a later retry.</p>}
-              <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="flex min-h-11 w-full items-center justify-between border-b border-white/10">Theme<span className="font-bold text-rose">{theme === 'dark' ? 'Dark' : 'Light'}</span></button>
           <div className="mt-3 flex flex-wrap gap-2">
                 {!account.verified && <button type="button" disabled={accountBusy !== ''} className={primary} onClick={() => void accountAction('chesscom-verify', async () => {
                   await apiCall('/api/accounts/chesscom/verify', authToken, { method: 'POST' });
@@ -1041,7 +1040,6 @@ export default function App() {
               <p className="mt-2 text-sm leading-6 text-clay"><strong className="text-ink">{account.username}</strong> · verified
                 {Object.entries(account.ratings).length > 0 && <> · {Object.entries(account.ratings).map(([kind, value]) => `${kind} ${value.rating}`).join(' · ')}</>}
               </p>
-              <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="flex min-h-11 w-full items-center justify-between border-b border-white/10">Theme<span className="font-bold text-rose">{theme === 'dark' ? 'Dark' : 'Light'}</span></button>
           <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" disabled={accountBusy !== ''} className={primary} onClick={() => void accountAction('lichess-import', async () => {
                   const result = await apiCall<{ imported: number; duplicates: number; scanned: number; best_mate: ImportedMate | null }>('/api/accounts/lichess/import', authToken, { method: 'POST' });
@@ -1064,7 +1062,7 @@ export default function App() {
             it to rank on the leaderboard under your account.
           </p>
           <div className="mt-4 grid gap-5 sm:grid-cols-[minmax(0,240px)_1fr] sm:items-start">
-            <div className="bg-[#342927] p-2"><Board fen={importedMates[0].final_fen} label={`Your most beautiful mate, ${importedMates[0].mating_move} against ${importedMates[0].opponent}`} /></div>
+            <div className="bg-frame p-2"><Board fen={importedMates[0].final_fen} label={`Your most beautiful mate, ${importedMates[0].mating_move} against ${importedMates[0].opponent}`} /></div>
             <div>
               <p className="text-sm font-bold uppercase tracking-[.14em] text-wine">Your best mate</p>
               <p className="mt-1 font-editorial text-5xl text-wine">{Math.round(importedMates[0].mbi_score)} <span className="text-lg">MBI</span></p>
@@ -1113,7 +1111,7 @@ export default function App() {
       </>) : modal === 'forgot' ? <form noValidate onSubmit={(event) => void submitForgot(event)}>
         <p className="mb-5 leading-7 text-clay">Enter the email you signed up with and we will send you a link to choose a new password.</p>
         <label htmlFor="forgot-email" className="mb-2 block text-sm font-bold">Email</label>
-        <input id="forgot-email" type="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} required autoComplete="email" className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="you@example.com" />
+        <input id="forgot-email" type="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} required autoComplete="email" className="block min-h-11 w-full border border-rule px-3" placeholder="you@example.com" />
         {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
         {authNote && <p role="status" className="mt-3 border border-rule bg-parchment px-3 py-2 text-sm leading-6">{authNote}</p>}
         <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>
@@ -1123,9 +1121,9 @@ export default function App() {
       </form> : modal === 'reset' ? <form noValidate onSubmit={(event) => void submitReset(event)}>
         <p className="mb-5 leading-7 text-clay">Choose a new password for your RateUrMate account. This signs you out everywhere else.</p>
         <label htmlFor="reset-password" className="mb-2 block text-sm font-bold">New password</label>
-        <input id="reset-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={8} autoComplete="new-password" className="mb-4 block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="At least 8 characters" />
+        <input id="reset-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={8} autoComplete="new-password" className="mb-4 block min-h-11 w-full border border-rule px-3" placeholder="At least 8 characters" />
         <label htmlFor="reset-confirm" className="mb-2 block text-sm font-bold">Confirm new password</label>
-        <input id="reset-confirm" type="password" value={authForm.confirmPassword} onChange={(event) => setAuthForm({ ...authForm, confirmPassword: event.target.value })} required minLength={8} autoComplete="new-password" className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="Same password again" />
+        <input id="reset-confirm" type="password" value={authForm.confirmPassword} onChange={(event) => setAuthForm({ ...authForm, confirmPassword: event.target.value })} required minLength={8} autoComplete="new-password" className="block min-h-11 w-full border border-rule px-3" placeholder="Same password again" />
         {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
         <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>
           {accountBusy === 'reset' ? 'Updating...' : 'Set new password'} <Icon name="arrow" className="size-4" />
@@ -1137,12 +1135,12 @@ export default function App() {
           : 'Welcome back. Log in to your mates, studies and favorites.'}</p>
         {modal === 'signup' && <>
           <label htmlFor="auth-name" className="mb-2 block text-sm font-bold">Display name</label>
-          <input id="auth-name" value={authForm.displayName} onChange={(event) => setAuthForm({ ...authForm, displayName: event.target.value })} required maxLength={80} autoComplete="name" className="mb-4 block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="e.g. The Open File" />
+          <input id="auth-name" value={authForm.displayName} onChange={(event) => setAuthForm({ ...authForm, displayName: event.target.value })} required maxLength={80} autoComplete="name" className="mb-4 block min-h-11 w-full border border-rule px-3" placeholder="e.g. The Open File" />
         </>}
         <label htmlFor="auth-email" className="mb-2 block text-sm font-bold">Email</label>
-        <input id="auth-email" type="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} required autoComplete="email" className="mb-4 block min-h-11 w-full border border-[#a69a8d] px-3" placeholder="you@example.com" />
+        <input id="auth-email" type="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} required autoComplete="email" className="mb-4 block min-h-11 w-full border border-rule px-3" placeholder="you@example.com" />
         <label htmlFor="auth-password" className="mb-2 block text-sm font-bold">Password</label>
-        <input id="auth-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={modal === 'signup' ? 8 : 1} autoComplete={modal === 'signup' ? 'new-password' : 'current-password'} className="block min-h-11 w-full border border-[#a69a8d] px-3" placeholder={modal === 'signup' ? 'At least 8 characters' : 'Your password'} />
+        <input id="auth-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={modal === 'signup' ? 8 : 1} autoComplete={modal === 'signup' ? 'new-password' : 'current-password'} className="block min-h-11 w-full border border-rule px-3" placeholder={modal === 'signup' ? 'At least 8 characters' : 'Your password'} />
         {authError && <p role="alert" className="mt-3 text-sm font-bold text-wine">{authError}</p>}
         {authNote && <p role="status" className="mt-3 border border-rule bg-parchment px-3 py-2 text-sm leading-6">{authNote}</p>}
         <button type="submit" disabled={accountBusy !== ''} className={`${primary} mt-5`}>

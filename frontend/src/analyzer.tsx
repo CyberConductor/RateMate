@@ -15,9 +15,9 @@ const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const palette = ['K', 'Q', 'R', 'B', 'N', 'P', 'k', 'q', 'r', 'b', 'n', 'p'];
 
 const control = 'inline-flex min-h-11 items-center justify-center gap-2 px-4 py-2 text-sm font-bold transition-colors';
-const primary = `${control} bg-wine text-paper hover:bg-[#622233] disabled:opacity-50`;
-const secondary = `${control} border border-[#a69a8d] hover:border-wine hover:text-wine disabled:opacity-50`;
-const field = 'w-full border border-[#a69a8d] bg-[#fbf6ea] px-3 py-2.5 font-mono text-sm text-ink';
+const primary = `${control} bg-wine text-onwine hover:bg-[#622233] disabled:opacity-50`;
+const secondary = `${control} border border-rule hover:border-wine hover:text-wine disabled:opacity-50`;
+const field = 'w-full border border-rule bg-field px-3 py-2.5 font-mono text-sm text-ink';
 
 function squaresOf(fen: string): string[] {
   const layout = fen.split(/\s+/)[0] ?? '';
@@ -720,12 +720,12 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
         aria-current={isCurrent ? 'true' : undefined}
         aria-label={`Go to move ${mainSans[ply]}${isMate ? ', checkmate' : ''}`}
         className={`flex min-h-9 w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm tabular-nums transition-colors ${
-          isCurrent ? 'bg-wine font-bold text-paper' : 'hover:bg-[#e9dcc3] hover:text-wine'
+          isCurrent ? 'bg-wine font-bold text-paper' : 'hover:bg-hover hover:text-wine'
         } ${isMate && !isCurrent ? 'font-bold text-wine' : ''}`}
       >
         {mainSans[ply]}
         {isMate && (
-          <span className={`px-1.5 py-0.5 text-[10px] font-bold tracking-[.1em] uppercase ${isCurrent ? 'bg-paper text-wine' : 'bg-wine text-paper'}`}>
+          <span className={`px-1.5 py-0.5 text-[10px] font-bold tracking-[.1em] uppercase ${isCurrent ? 'bg-paper text-wine' : 'bg-wine text-onwine'}`}>
             Mate
           </span>
         )}
@@ -757,7 +757,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
           </div>
 
           {inVariation && mode === 'play' && (
-            <div className="mb-3 flex flex-wrap items-center gap-3 border border-wine bg-[#f6efe0] px-3 py-2">
+            <div className="mb-3 flex flex-wrap items-center gap-3 border border-wine bg-panel px-3 py-2">
               <span className="text-sm font-bold tracking-[.12em] text-wine uppercase">Analysis variation</span>
               <span className="text-sm text-clay">You branched off the game line. It is preserved.</span>
               <button type="button" className={`${secondary} ml-auto`} onClick={returnToGame}>Return to game</button>
@@ -765,11 +765,11 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
           )}
 
           <div className="flex gap-3">
-            <div className="hidden w-4 flex-col overflow-hidden border border-[#6c554a] sm:flex" aria-hidden="true">
-              <div className="bg-[#f3e9d2] transition-all duration-500" style={{ height: `${100 - evalShare}%` }} />
-              <div className="grow bg-[#272223]" />
+            <div className="hidden w-4 flex-col overflow-hidden border border-frame sm:flex" aria-hidden="true">
+              <div className="bg-eval-light transition-all duration-500" style={{ height: `${100 - evalShare}%` }} />
+              <div className="grow bg-eval-dark" />
             </div>
-            <div className="relative grow border border-[#6c554a] bg-[#342927] p-2 shadow-[0_18px_40px_#2a1c1240]">
+            <div className="relative grow border border-frame bg-frame p-2 shadow-[0_18px_40px_#2a1c1240]">
               <InteractiveBoard
                 squares={squares}
                 flip={flip}
@@ -786,22 +786,22 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
           </div>
 
           {mode === 'setup' && (
-            <div className="mt-4 border border-rule bg-[#f6efe0] p-4">
+            <div className="mt-4 border border-rule bg-panel p-4">
               <p className="text-sm font-bold">Piece palette</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {palette.map((piece) => (
                   <button key={piece} type="button" aria-pressed={brush === piece} aria-label={`Place ${piece}`}
                     onClick={() => setBrush(piece)}
-                    className={`grid size-11 place-items-center border ${brush === piece ? 'border-wine bg-[#e9dcc3]' : 'border-rule bg-[#fbf6ea]'}`}>
+                    className={`grid size-11 place-items-center border ${brush === piece ? 'border-wine bg-hover' : 'border-rule bg-field'}`}>
                     <Piece piece={piece} className="size-9" />
                   </button>
                 ))}
                 <button type="button" aria-pressed={brush === 'erase'} onClick={() => setBrush('erase')}
-                  className={`min-h-11 border px-3 text-sm font-bold ${brush === 'erase' ? 'border-wine bg-[#e9dcc3]' : 'border-rule bg-[#fbf6ea]'}`}>Erase</button>
+                  className={`min-h-11 border px-3 text-sm font-bold ${brush === 'erase' ? 'border-wine bg-hover' : 'border-rule bg-field'}`}>Erase</button>
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-4 text-sm">
                 <label className="flex items-center gap-2 font-bold">To move
-                  <select value={setupTurn} onChange={(e) => setSetupTurn(e.target.value as 'w' | 'b')} className="min-h-11 border border-[#a69a8d] bg-[#fbf6ea] px-2">
+                  <select value={setupTurn} onChange={(e) => setSetupTurn(e.target.value as 'w' | 'b')} className="min-h-11 border border-rule bg-field px-2">
                     <option value="w">White</option><option value="b">Black</option>
                   </select>
                 </label>
@@ -838,12 +838,12 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
             </span>
           </div>
           <p className="mt-2 text-xs text-clay">Keyboard: ← → step through moves, Home and End jump to the start and finish. Drag pieces, or click a piece then its destination.</p>
-          {note && <p role="status" className="mt-3 border border-rule bg-[#f6efe0] px-3 py-2 text-sm leading-6">{note}</p>}
+          {note && <p role="status" className="mt-3 border border-rule bg-panel px-3 py-2 text-sm leading-6">{note}</p>}
         </div>
 
         <div className="min-w-0 space-y-6">
           {gameInfo && (
-            <section aria-labelledby="game-header-title" className="border-t-2 border-wine bg-[#f6efe0] p-5 sm:p-6">
+            <section aria-labelledby="game-header-title" className="border-t-2 border-wine bg-panel p-5 sm:p-6">
               <p className="text-sm font-bold tracking-[.17em] text-wine uppercase">
                 {gameInfo.sourceLabel ?? 'Game'}{gameInfo.published !== undefined
                   ? gameInfo.published ? ' · Published' : ' · Private' : ''}
@@ -873,7 +873,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
           )}
 
           {mainSans.length > 0 && (
-            <section aria-labelledby="move-list-title" className="border border-rule bg-[#f6efe0] p-5 sm:p-6">
+            <section aria-labelledby="move-list-title" className="border border-rule bg-panel p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 id="move-list-title" className="font-editorial text-2xl">Moves</h2>
                 <button type="button" className={secondary} onClick={() => void copyText(fullPgn(), 'PGN')}>
@@ -896,7 +896,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
               </div>
 
               {inVariation && (
-                <div className="mt-4 border border-wine bg-[#fbf6ea] p-3">
+                <div className="mt-4 border border-wine bg-field p-3">
                   <p className="text-sm font-bold tracking-[.12em] text-wine uppercase">Analysis variation</p>
                   <p className="mt-2 flex flex-wrap gap-1">
                     {variationSans.map((san, i) => {
@@ -908,7 +908,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
                           type="button"
                           onClick={() => goTo(ply + 1)}
                           aria-current={isCurrent ? 'true' : undefined}
-                          className={`min-h-9 px-2 py-1 text-sm tabular-nums ${isCurrent ? 'bg-wine font-bold text-paper' : 'hover:bg-[#e9dcc3] hover:text-wine'}`}
+                          className={`min-h-9 px-2 py-1 text-sm tabular-nums ${isCurrent ? 'bg-wine font-bold text-paper' : 'hover:bg-hover hover:text-wine'}`}
                         >
                           {san}
                         </button>
@@ -927,12 +927,12 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
                 <summary className="min-h-11 cursor-pointer py-2 text-sm font-bold text-wine">
                   Read the full PGN
                 </summary>
-                <pre className="mt-1 max-h-72 overflow-auto border border-rule bg-[#fbf6ea] p-3 font-mono text-xs leading-6 whitespace-pre-wrap">{fullPgn()}</pre>
+                <pre className="mt-1 max-h-72 overflow-auto border border-rule bg-field p-3 font-mono text-xs leading-6 whitespace-pre-wrap">{fullPgn()}</pre>
               </details>
             </section>
           )}
 
-          <section aria-labelledby="rate-title" className="border-t-2 border-wine bg-[#f6efe0] p-5 sm:p-6">
+          <section aria-labelledby="rate-title" className="border-t-2 border-wine bg-panel p-5 sm:p-6">
             <h2 id="rate-title" className="font-editorial text-3xl">Mate Beauty Index</h2>
             <p className="mt-2 text-sm leading-6 text-clay">
               Play a sequence that ends in checkmate for a full MBI analysis, or
@@ -996,7 +996,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
             )}
           </section>
 
-          <section aria-labelledby="position-tools" className="border border-rule bg-[#f6efe0] p-5 sm:p-6">
+          <section aria-labelledby="position-tools" className="border border-rule bg-panel p-5 sm:p-6">
             <h2 id="position-tools" className="font-editorial text-2xl">Position tools</h2>
             <label htmlFor="analyzer-fen" className="mt-4 block text-sm font-bold">Load FEN</label>
             <div className="mt-1.5 flex flex-wrap gap-2">
