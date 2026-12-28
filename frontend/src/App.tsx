@@ -36,8 +36,8 @@ function Icon({ name, className = 'size-5' }: { name: string; className?: string
 }
 
 function Brand() {
-  return <a href="#home" className="inline-flex min-h-11 shrink-0 items-center gap-2.5" aria-label="RateUrMate home">
-    <span className="font-editorial text-[27px] leading-none font-semibold tracking-[-.02em]">RateUrMate</span>
+  return <a href="#home" className="inline-flex min-h-11 shrink-0 items-center gap-2.5" aria-label="RateUMate home">
+    <span className="font-editorial text-[27px] leading-none font-semibold tracking-[-.02em]">RateUMate</span>
   </a>;
 }
 
@@ -391,11 +391,11 @@ export default function App() {
   }
 
   async function sharePosition(position: Position) {
-    const text = `${position.title}: ${scoreOf(position)} MBI on RateUrMate. How beautiful is your mate?`;
+    const text = `${position.title}: ${scoreOf(position)} MBI on RateUMate. How beautiful is your mate?`;
     const url = `${window.location.origin}/#explore`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: 'RateUrMate', text, url });
+        await navigator.share({ title: 'RateUMate', text, url });
         setShareNote('Shared.');
       } else {
         await navigator.clipboard.writeText(`${text} ${url}`);
@@ -553,7 +553,7 @@ export default function App() {
       setAccountNote(lichess === 'connected'
         ? 'Lichess connected. Import your mates to see your most beautiful finish.'
         : lichess === 'claimed'
-          ? 'That Lichess account is already linked to another RateUrMate user.'
+          ? 'That Lichess account is already linked to another RateUMate user.'
           : 'Lichess connection did not complete. Please try again.');
       window.history.replaceState(null, '', `${window.location.pathname}#community`);
     }
@@ -966,6 +966,7 @@ export default function App() {
     </div>
     <footer data-theme={theme} className="border-t border-rule bg-night text-paper"><div className={`${frame} flex flex-wrap items-center justify-between gap-4 py-7`}><Brand /><p className="text-sm text-clay">A journal for the art of checkmate.</p>
       <nav aria-label="Footer" className="flex flex-wrap gap-4 text-sm font-bold">
+        <a href="/most-beautiful-checkmates/" className="flex min-h-11 items-center hover:text-rose">Most beautiful checkmates</a>
         <a href="https://www.instagram.com/rateumate" target="_blank" rel="noreferrer" className="flex min-h-11 items-center hover:text-rose">Instagram @rateumate</a>
         <a href="/privacy.html" className="flex min-h-11 items-center hover:text-rose">Privacy</a>
         <a href="/terms.html" className="flex min-h-11 items-center hover:text-rose">Terms</a>
@@ -979,7 +980,7 @@ export default function App() {
       <div className="mt-5 flex flex-wrap gap-3"><a href={`/analyze?fen=${encodeURIComponent(selected.fen)}`} className={primary}>Open in analyzer <Icon name="arrow" className="size-4" /></a><button type="button" aria-pressed={liked.includes(selected.id)} className={secondary} onClick={() => setLiked((current) => current.includes(selected.id) ? current.filter((id) => id !== selected.id) : [...current, selected.id])}><Icon name="heart" className={`size-4 ${liked.includes(selected.id) ? 'fill-wine text-wine' : ''}`} /> {liked.includes(selected.id) ? 'Favorited' : 'Add to favorites'}</button><button type="button" className={secondary} onClick={() => sharePosition(selected)}>Share</button></div>
       {shareNote && <p role="status" className="mt-3 text-sm text-clay">{shareNote}</p>}
     </Dialog>}
-    {modal && <Dialog title={modal === 'profile' ? 'Your account' : modal === 'login' ? 'Log in' : modal === 'forgot' ? 'Reset your password' : modal === 'reset' ? 'Choose a new password' : 'Join RateUrMate'} onClose={() => setModal(null)}>
+    {modal && <Dialog title={modal === 'profile' ? 'Your account' : modal === 'login' ? 'Log in' : modal === 'forgot' ? 'Reset your password' : modal === 'reset' ? 'Choose a new password' : 'Join RateUMate'} onClose={() => setModal(null)}>
       {modal === 'profile' ? (!user ? <>
         <p className="leading-7 text-clay">Log in to connect Chess.com or Lichess and import your checkmates.</p>
         <div className="mt-5 flex flex-wrap gap-3">
@@ -1100,7 +1101,7 @@ export default function App() {
         <div className="mt-6 flex flex-wrap gap-3 border-t border-rule pt-4">
           <button type="button" className={secondary} onClick={() => void logout()}>Log out</button>
           <button type="button" className={`${secondary} hover:border-wine hover:text-wine`} onClick={() => {
-            if (!window.confirm('Delete your RateUrMate account, linked accounts and imported mates? This cannot be undone.')) return;
+            if (!window.confirm('Delete your RateUMate account, linked accounts and imported mates? This cannot be undone.')) return;
             void accountAction('delete-account', async () => {
               await apiCall('/api/auth/me', authToken, { method: 'DELETE' });
               await logout();
@@ -1119,7 +1120,7 @@ export default function App() {
         </button>
         <p className="mt-4 text-sm text-clay">Remembered it? <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('login')}>Log in</button></p>
       </form> : modal === 'reset' ? <form noValidate onSubmit={(event) => void submitReset(event)}>
-        <p className="mb-5 leading-7 text-clay">Choose a new password for your RateUrMate account. This signs you out everywhere else.</p>
+        <p className="mb-5 leading-7 text-clay">Choose a new password for your RateUMate account. This signs you out everywhere else.</p>
         <label htmlFor="reset-password" className="mb-2 block text-sm font-bold">New password</label>
         <input id="reset-password" type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required minLength={8} autoComplete="new-password" className="mb-4 block min-h-11 w-full border border-rule px-3" placeholder="At least 8 characters" />
         <label htmlFor="reset-confirm" className="mb-2 block text-sm font-bold">Confirm new password</label>
@@ -1131,7 +1132,7 @@ export default function App() {
         <p className="mt-4 text-sm text-clay">Link expired? <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('forgot')}>Request a new one</button></p>
       </form> : <form noValidate onSubmit={(event) => void submitAuth(event, modal)}>
         <p className="mb-5 leading-7 text-clay">{modal === 'signup'
-          ? 'Create a real RateUrMate account to connect Chess.com or Lichess and import your most beautiful checkmates.'
+          ? 'Create a real RateUMate account to connect Chess.com or Lichess and import your most beautiful checkmates.'
           : 'Welcome back. Log in to your mates, studies and favorites.'}</p>
         {modal === 'signup' && <>
           <label htmlFor="auth-name" className="mb-2 block text-sm font-bold">Display name</label>
@@ -1147,7 +1148,7 @@ export default function App() {
           {accountBusy === modal ? 'Working...' : modal === 'signup' ? 'Create account' : 'Log in'} <Icon name="arrow" className="size-4" />
         </button>
         {modal === 'login' && <p className="mt-4 text-sm text-clay"><button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount('forgot')}>Forgot password?</button></p>}
-        <p className="mt-4 text-sm text-clay">{modal === 'signup' ? 'Already have an account?' : 'New to RateUrMate?'} <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount(modal === 'signup' ? 'login' : 'signup')}>{modal === 'signup' ? 'Log in' : 'Sign up'}</button></p>
+        <p className="mt-4 text-sm text-clay">{modal === 'signup' ? 'Already have an account?' : 'New to RateUMate?'} <button type="button" className="font-bold text-wine underline underline-offset-4" onClick={() => openAccount(modal === 'signup' ? 'login' : 'signup')}>{modal === 'signup' ? 'Log in' : 'Sign up'}</button></p>
       </form>}
     </Dialog>}
   </>;

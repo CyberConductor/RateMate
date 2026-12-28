@@ -545,7 +545,7 @@ export default function AnalyzerPage({ apiBase }: { apiBase: string }) {
   function fullPgn(): string {
     const headers = gameInfo?.headers && Object.keys(gameInfo.headers).length
       ? gameInfo.headers
-      : { Event: 'RateUrMate analysis', Site: 'rateumate.com' };
+      : { Event: 'RateUMate analysis', Site: 'rateumate.com' };
     return buildPgn(headers, baseFen, mainSans);
   }
 

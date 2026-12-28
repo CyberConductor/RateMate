@@ -1,6 +1,6 @@
 {
-  "name": "RateUrMate",
-  "short_name": "RateUrMate",
+  "name": "RateUMate",
+  "short_name": "RateUMate",
   "description": "The art of checkmate, rated by the Mate Beauty Index.",
   "start_url": "/",
   "display": "standalone",
