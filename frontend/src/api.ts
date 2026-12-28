@@ -25,7 +25,7 @@ export async function apiCall<T>(path: string, token: string | null, init: Reque
       },
     });
   } catch {
-    throw new Error('Could not reach the RateUrMate server. It may be waking up, try again in a moment.');
+    throw new Error('Could not reach the RateUMate server. It may be waking up, try again in a moment.');
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) {

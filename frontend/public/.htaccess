@@ -1,4 +1,4 @@
-# RateUrMate static hosting on Apache / cPanel.
+# RateUMate static hosting on Apache / cPanel.
 # Hash navigation is used today, but this rewrite keeps clean URLs and
 # future routes working instead of returning 404 on refresh.
 <IfModule mod_rewrite.c>
